@@ -1,0 +1,328 @@
+"use client";
+
+import { useState } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { Link as LinkIcon, UserPlus, X, Loader2 } from "lucide-react";
+
+type Collaborator = {
+  id: string;
+  user_id: string;
+  role: "editor" | "viewer";
+  profiles: {
+    email: string;
+  };
+};
+
+type ShareModalProps = {
+  documentId: string;
+  isOpen: boolean;
+  onClose: () => void;
+  isPublic: boolean;
+  publicAccessLevel: "editor" | "viewer" | null;
+  onPublicSettingsChange: (
+    isPublic: boolean,
+    level: "editor" | "viewer" | null,
+  ) => void;
+  collaborators: Collaborator[];
+  onCollaboratorAdded: () => void;
+  onCollaboratorRemoved: (id: string) => void;
+  currentUserEmail: string;
+};
+
+export default function ShareModal({
+  documentId,
+  isOpen,
+  onClose,
+  isPublic,
+  publicAccessLevel,
+  onPublicSettingsChange,
+  collaborators,
+  onCollaboratorAdded,
+  onCollaboratorRemoved,
+  currentUserEmail,
+}: ShareModalProps) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"editor" | "viewer">("editor");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [copySuccess, setCopySuccess] = useState(false);
+
+  const supabase = createClient();
+
+  if (!isOpen) return null;
+
+  async function handleInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!email) return;
+    if (email === currentUserEmail) {
+      setError("You cannot invite yourself.");
+      return;
+    }
+
+    setIsLoading(true);
+    setError("");
+
+    // Find user by email (we need a server function or to select from profiles if RLS allows)
+    // Note: Due to RLS, finding users by email requires a specific strategy.
+    // Usually, you would have a backend edge function or a specific view/RPC.
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("email", email)
+      .single();
+
+    if (profileError || !profile) {
+      setError("User not found with this email.");
+      setIsLoading(false);
+      return;
+    }
+
+    const { error: inviteError } = await supabase
+      .from("document_collaborators")
+      .insert({
+        document_id: documentId,
+        user_id: profile.id,
+        role: role,
+      });
+
+    if (inviteError) {
+      if (inviteError.code === "23505") {
+        setError("User is already a collaborator.");
+      } else {
+        setError(inviteError.message);
+      }
+    } else {
+      setEmail("");
+      onCollaboratorAdded();
+    }
+
+    setIsLoading(false);
+  }
+
+  async function handlePublicToggle(makePublic: boolean) {
+    const newLevel = makePublic ? "viewer" : null;
+    const { error } = await supabase
+      .from("documents")
+      .update({ is_public: makePublic, public_access_level: newLevel })
+      .eq("id", documentId);
+
+    if (!error) {
+      onPublicSettingsChange(makePublic, newLevel);
+    }
+  }
+
+  async function handlePublicRoleChange(newRole: "editor" | "viewer") {
+    const { error } = await supabase
+      .from("documents")
+      .update({ public_access_level: newRole })
+      .eq("id", documentId);
+
+    if (!error) {
+      onPublicSettingsChange(true, newRole);
+    }
+  }
+
+  function handleCopyLink() {
+    navigator.clipboard.writeText(
+      `${window.location.origin}/editor/${documentId}`,
+    );
+    setCopySuccess(true);
+    setTimeout(() => setCopySuccess(false), 2000);
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-gray-900 rounded-xl max-w-md w-full shadow-lg border border-gray-200 dark:border-gray-800 overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+            Share Document
+          </h2>
+          <button
+            onClick={onClose}
+            className="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-white rounded-md transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-6">
+          {/* Invite Section */}
+          <section>
+            <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">
+              Invite Collaborators
+            </h3>
+            <form onSubmit={handleInvite} className="flex gap-2">
+              <input
+                type="email"
+                placeholder="Email address..."
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="flex-1 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white dark:text-white"
+              />
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as "editor" | "viewer")}
+                className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent dark:text-white outline-none"
+              >
+                <option value="editor">Editor</option>
+                <option value="viewer">Viewer</option>
+              </select>
+              <button
+                type="submit"
+                disabled={isLoading || !email}
+                className="flex items-center justify-center gap-2 px-4 py-2 bg-black text-white dark:bg-white dark:text-black rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity min-w-[80px]"
+              >
+                {isLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  "Invite"
+                )}
+              </button>
+            </form>
+            {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
+          </section>
+
+          {/* Collaborators List */}
+          {collaborators.length > 0 && (
+            <section className="space-y-3">
+              <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                People with access
+              </h3>
+              <div className="space-y-2 max-h-[160px] overflow-y-auto">
+                {/* Current User */}
+                <div className="flex items-center justify-between text-sm py-1">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-medium">
+                      {currentUserEmail[0].toUpperCase()}
+                    </div>
+                    <span className="text-gray-900 dark:text-gray-100 font-medium">
+                      {currentUserEmail} (You)
+                    </span>
+                  </div>
+                  <span className="text-gray-500 dark:text-gray-400">
+                    Owner
+                  </span>
+                </div>
+
+                {/* Others */}
+                {collaborators.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between text-sm py-1"
+                  >
+                    <div className="flex items-center gap-3 truncate pr-2">
+                      <div className="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center justify-center font-medium shrink-0">
+                        {c.profiles.email[0].toUpperCase()}
+                      </div>
+                      <span className="text-gray-700 dark:text-gray-300 truncate">
+                        {c.profiles.email}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-gray-500 dark:text-gray-400 capitalize">
+                        {c.role}
+                      </span>
+                      <button
+                        onClick={() => onCollaboratorRemoved(c.id)}
+                        className="text-gray-400 hover:text-red-500 transition-colors p-1"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="h-px bg-gray-100 dark:bg-gray-800 w-full" />
+
+          {/* Public Link Section */}
+          <section>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                General access
+              </h3>
+              <button
+                onClick={() => handlePublicToggle(!isPublic)}
+                className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-500 dark:hover:text-blue-400"
+              >
+                {isPublic ? "Disable link" : "Enable link"}
+              </button>
+            </div>
+
+            {isPublic ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-green-50 dark:bg-green-900/20 flex items-center justify-center shrink-0">
+                    <LinkIcon className="w-5 h-5 text-green-600 dark:text-green-500" />
+                  </div>
+                  <div className="flex flex-col flex-1">
+                    <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                      Anyone with the link
+                    </span>
+                    <select
+                      value={publicAccessLevel || "viewer"}
+                      onChange={(e) =>
+                        handlePublicRoleChange(
+                          e.target.value as "editor" | "viewer",
+                        )
+                      }
+                      className="text-xs text-gray-500 bg-transparent outline-none w-fit cursor-pointer hover:text-gray-700 dark:hover:text-gray-300 -ml-1 mt-0.5"
+                    >
+                      <option value="viewer">can view</option>
+                      <option value="editor">can edit</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleCopyLink}
+                  className="w-full flex items-center justify-center gap-2 py-2 mt-2 px-4 rounded-lg bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors text-sm"
+                >
+                  <LinkIcon className="w-4 h-4" />
+                  {copySuccess ? "Link copied!" : "Copy link"}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
+                <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    Restricted
+                  </span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
+                    Only people with access can open this link
+                  </span>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Lock(props: any) {
+  return (
+    <svg
+      {...props}
+      xmlns="http://www.w3.org/2000/svg"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinelinejoin="round"
+    >
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+    </svg>
+  );
+}

@@ -40,7 +40,7 @@ describe("work is not lost", () => {
     expect(contentSaves().length).toBeGreaterThan(0);
   });
 
-  test("closing the tab right after typing saves, and the browser asks first", async () => {
+  test("closing the tab with unsaved text asks first, and staying saves it", async () => {
     await openEditor();
     type("last words");
     const { browserAsksFirst } = closeTab();

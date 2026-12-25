@@ -317,7 +317,8 @@ export default function EditorPage({
     function handleVisibilityChange() {
       if (document.visibilityState === "hidden") saveNow();
     }
-    // Asking before the tab closes also gives the save time to finish.
+    // Browsers freeze the page while asking "Leave site?", so this save only
+    // goes out if the user stays. Leaving drops what the browser warned about.
     function handleBeforeUnload(e: BeforeUnloadEvent) {
       if (saveNow()) e.preventDefault();
     }

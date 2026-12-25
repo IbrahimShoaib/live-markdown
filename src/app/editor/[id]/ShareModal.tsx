@@ -25,7 +25,8 @@ type ShareModalProps = {
   ) => void;
   collaborators: Collaborator[];
   onCollaboratorAdded: () => void;
-  onCollaboratorRemoved: (id: string) => void;
+  /** Resolves to false if the person still has access. */
+  onCollaboratorRemoved: (id: string) => Promise<boolean>;
   currentUserEmail: string;
 };
 
@@ -45,6 +46,7 @@ export default function ShareModal({
   const [role, setRole] = useState<"editor" | "viewer">("editor");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [removeError, setRemoveError] = useState("");
   const [copySuccess, setCopySuccess] = useState(false);
 
   const supabase = createClient();
@@ -53,8 +55,10 @@ export default function ShareModal({
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (!email) return;
-    if (email === currentUserEmail) {
+    // Supabase stores emails in lowercase
+    const inviteEmail = email.trim().toLowerCase();
+    if (!inviteEmail) return;
+    if (inviteEmail === currentUserEmail.toLowerCase()) {
       setError("You cannot invite yourself.");
       return;
     }
@@ -68,7 +72,7 @@ export default function ShareModal({
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("id")
-      .eq("email", email)
+      .eq("email", inviteEmail)
       .single();
 
     if (profileError || !profile) {
@@ -97,6 +101,13 @@ export default function ShareModal({
     }
 
     setIsLoading(false);
+  }
+
+  async function handleRemove(collabId: string) {
+    setRemoveError("");
+    if (!(await onCollaboratorRemoved(collabId))) {
+      setRemoveError("Could not remove this person. They still have access.");
+    }
   }
 
   async function handlePublicToggle(makePublic: boolean) {
@@ -224,7 +235,7 @@ export default function ShareModal({
                         {c.role}
                       </span>
                       <button
-                        onClick={() => onCollaboratorRemoved(c.id)}
+                        onClick={() => handleRemove(c.id)}
                         className="text-gray-400 hover:text-red-500 transition-colors p-1"
                       >
                         <X className="w-4 h-4" />
@@ -233,6 +244,9 @@ export default function ShareModal({
                   </div>
                 ))}
               </div>
+              {removeError && (
+                <p className="text-red-500 text-xs">{removeError}</p>
+              )}
             </section>
           )}
 

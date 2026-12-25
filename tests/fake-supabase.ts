@@ -27,6 +27,7 @@ function initialState() {
     blockWrites: false,
     /** Simulates updates and deletes failing outright, e.g. no network. */
     writeError: null as DbError | null,
+    readError: null as DbError | null,
     readDelay: 0,
     writeDelay: 0,
     tables: {
@@ -139,7 +140,10 @@ class Query implements PromiseLike<Reply> {
     const rows = backend.tables[table].filter((row) =>
       this.filters.every((matches) => matches(row)),
     );
-    if (op === "select") return this.reply(rows);
+    if (op === "select") {
+      if (backend.readError) return { data: null, error: backend.readError };
+      return this.reply(rows);
+    }
     if (backend.writeError) return { data: null, error: backend.writeError };
     if (backend.blockWrites) return this.reply([]);
 

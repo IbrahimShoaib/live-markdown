@@ -24,7 +24,7 @@ export default function LoginPage() {
 
     try {
       if (isSignUp) {
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
@@ -32,6 +32,12 @@ export default function LoginPage() {
           },
         });
         if (error) throw error;
+        // With email confirmation turned off, sign-up also signs the user in
+        if (data.session) {
+          router.push("/dashboard");
+          router.refresh();
+          return;
+        }
         setMessage({
           type: "success",
           text: "Check your email for the confirmation link.",

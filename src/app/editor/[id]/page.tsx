@@ -72,18 +72,11 @@ export default function EditorPage({
 
     async function initEditor() {
       const { data: sessionData } = await supabase.auth.getSession();
-      const user = sessionData?.session?.user;
-
-      if (!user || !isMounted) {
-        // Fallback to getUser if session is missing
-        const { data: authData } = await supabase.auth.getUser();
-        if (!authData.user) {
-          router.push("/login");
-          return;
-        }
-      }
-
-      const activeUser = user || (await supabase.auth.getUser()).data.user!;
+      // Fallback to getUser if session is missing. Nobody signed in is fine:
+      // public documents can be viewed without an account.
+      const activeUser =
+        sessionData?.session?.user ??
+        (await supabase.auth.getUser()).data.user;
 
       // Fetch initial document
       const { data, error } = await supabase
@@ -93,7 +86,7 @@ export default function EditorPage({
         .maybeSingle();
 
       if (error || !data) {
-        if (isMounted) router.push("/dashboard");
+        if (isMounted) router.push(activeUser ? "/dashboard" : "/login");
         return;
       }
 
@@ -104,17 +97,19 @@ export default function EditorPage({
         loadedVersionRef.current = Date.parse(data.updated_at) || 0;
         setIsPublic(data.is_public);
         setPublicAccessLevel(data.public_access_level);
-        setIsOwner(data.owner_id === activeUser.id);
-        setCurrentUserEmail(activeUser.email || "");
-        setCurrentUserId(activeUser.id);
-
-        let canEdit =
-          data.owner_id === activeUser.id ||
-          (data.is_public && data.public_access_level === "editor");
-        setIsEditable(canEdit);
-
         setIsLoading(false);
-        fetchCollaborators(activeUser.id, canEdit);
+
+        if (activeUser) {
+          setIsOwner(data.owner_id === activeUser.id);
+          setCurrentUserEmail(activeUser.email || "");
+          setCurrentUserId(activeUser.id);
+
+          const canEdit =
+            data.owner_id === activeUser.id ||
+            (data.is_public && data.public_access_level === "editor");
+          setIsEditable(canEdit);
+          fetchCollaborators(activeUser.id, canEdit);
+        }
       }
 
       // Generate a stable color via hash
@@ -125,7 +120,7 @@ export default function EditorPage({
         return `hsl(${hash % 360}, 70%, 50%)`;
       };
 
-      const userProfile: ActiveUser = {
+      const userProfile: ActiveUser | null = activeUser && {
         user_id: activeUser.id,
         email: activeUser.email || "User",
         color: generateColor(activeUser.id),
@@ -179,7 +174,7 @@ export default function EditorPage({
         })
         // Subscribe and track user presence
         .subscribe((status) => {
-          if (status === "SUBSCRIBED") {
+          if (status === "SUBSCRIBED" && userProfile) {
             channel.track(userProfile);
           }
         });
@@ -234,8 +229,14 @@ export default function EditorPage({
   }
 
   async function handleRemoveCollaborator(collabId: string) {
-    await supabase.from("document_collaborators").delete().eq("id", collabId);
-    setCollaborators((c) => c.filter((x) => x.id !== collabId));
+    const { data, error } = await supabase
+      .from("document_collaborators")
+      .delete()
+      .eq("id", collabId)
+      .select("id");
+    const removed = !error && data.length > 0;
+    if (removed) setCollaborators((c) => c.filter((x) => x.id !== collabId));
+    return removed;
   }
 
   // Auto-save 3 seconds after the last keystroke, and at least every 5 seconds

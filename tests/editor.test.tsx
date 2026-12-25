@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { backend } from "./fake-supabase";
+import { backend, router } from "./fake-supabase";
 import {
   contentSaves,
   openEditor,
@@ -160,4 +160,35 @@ describe("work is not lost", () => {
     });
     expect(textarea().value).toBe("wins");
   });
+});
+
+describe("signed-out visitors", () => {
+  test.each(["viewer", "editor"])(
+    "can view, but not edit, a public document shared as %s",
+    async (level) => {
+      backend.user = null;
+      backend.tables.documents[0].is_public = true;
+      backend.tables.documents[0].public_access_level = level;
+      await openEditor();
+      expect(router.push).not.toHaveBeenCalled();
+      expect(textarea().value).toBe("hello");
+      expect(textarea().disabled).toBe(true);
+      await peerEdit("live update");
+      expect(textarea().value).toBe("live update");
+      expect(backend.channels[0].track).not.toHaveBeenCalled();
+    },
+  );
+
+  test("are sent to login for a document they can't read", async () => {
+    backend.user = null;
+    backend.tables.documents = [];
+    await openEditor();
+    expect(router.push).toHaveBeenCalledWith("/login");
+  });
+});
+
+test("a signed-in user goes to the dashboard for a document they can't read", async () => {
+  backend.tables.documents = [];
+  await openEditor();
+  expect(router.push).toHaveBeenCalledWith("/dashboard");
 });

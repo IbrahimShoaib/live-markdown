@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { backend } from "./fake-supabase";
 import { openEditor, tick } from "./helpers";
 
@@ -24,4 +24,55 @@ test("a registered user can be invited", async () => {
   expect(backend.tables.document_collaborators).toMatchObject([
     { user_id: "bob", role: "editor" },
   ]);
+});
+
+test("inviting ignores capital letters in the email", async () => {
+  await openShareModal();
+  await invite("Bob@X.com");
+  expect(backend.tables.document_collaborators).toMatchObject([
+    { user_id: "bob" },
+  ]);
+});
+
+test("I can't invite myself using different capitals", async () => {
+  await openShareModal();
+  await invite("ME@x.com");
+  expect(screen.queryByText("You cannot invite yourself.")).not.toBeNull();
+});
+
+describe("removing someone", () => {
+  async function removeBob() {
+    backend.tables.document_collaborators.push({
+      id: "c1",
+      document_id: "d1",
+      user_id: "bob",
+      role: "editor",
+    });
+    await openShareModal();
+    const row = screen.getByText("bob@x.com").parentElement!.parentElement!;
+    await act(async () => {
+      fireEvent.click(row.querySelector("button")!);
+    });
+    await tick();
+  }
+
+  test("takes them off the list", async () => {
+    await removeBob();
+    expect(screen.queryByText("bob@x.com")).toBeNull();
+    expect(backend.tables.document_collaborators).toEqual([]);
+  });
+
+  test("keeps them on the list if it fails", async () => {
+    backend.writeError = { message: "network" };
+    await removeBob();
+    expect(screen.queryByText("bob@x.com")).not.toBeNull();
+    expect(screen.queryByText(/still have access/)).not.toBeNull();
+  });
+
+  test("keeps them on the list if the database blocks it", async () => {
+    backend.blockWrites = true;
+    await removeBob();
+    expect(screen.queryByText("bob@x.com")).not.toBeNull();
+    expect(screen.queryByText(/still have access/)).not.toBeNull();
+  });
 });

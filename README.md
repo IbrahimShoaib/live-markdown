@@ -36,6 +36,7 @@
 
 3. **Database Schema**
    Initialize the Supabase tables, RLS Policies, and Triggers by running the provided SQL schema definitions from the development process within the project's SQL dashboard console.
+   Then run the files in `supabase/migrations` in order. Each one says whether to run it before or after deploying.
 4. **Launch**
    ```bash
    npm run dev

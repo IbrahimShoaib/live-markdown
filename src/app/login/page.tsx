@@ -51,8 +51,10 @@ export default function LoginPage() {
         router.push("/dashboard");
         router.refresh();
       }
-    } catch (error: any) {
-      setMessage({ type: "error", text: error.message });
+    } catch (error) {
+      const text =
+        error instanceof Error ? error.message : "Something went wrong.";
+      setMessage({ type: "error", text });
     } finally {
       setIsLoading(false);
     }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Link as LinkIcon, UserPlus, X, Loader2 } from "lucide-react";
 
-type Collaborator = {
+export type Collaborator = {
   id: string;
   user_id: string;
   role: "editor" | "viewer";
@@ -331,7 +331,7 @@ export default function ShareModal({
   );
 }
 
-function Lock(props: any) {
+function Lock(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
       {...props}

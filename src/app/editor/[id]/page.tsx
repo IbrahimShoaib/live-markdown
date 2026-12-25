@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState, use, useRef } from "react";
 import { useRouter } from "next/navigation";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/client";
 import { ArrowLeft, Loader2, Users, Share2 } from "lucide-react";
 import debounce from "lodash.debounce";
@@ -13,7 +14,7 @@ import Prism from "prismjs";
 // Import syntax rules and editor styling theme
 import "prismjs/components/prism-markdown";
 import "prismjs/themes/prism-tomorrow.css";
-import ShareModal from "./ShareModal";
+import ShareModal, { type Collaborator } from "./ShareModal";
 import { shiftCursor } from "./shiftCursor";
 
 type ActiveUser = {
@@ -50,7 +51,7 @@ export default function EditorPage({
   const [publicAccessLevel, setPublicAccessLevel] = useState<
     "editor" | "viewer" | null
   >(null);
-  const [collaborators, setCollaborators] = useState<any[]>([]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [isOwner, setIsOwner] = useState(false);
   const [isEditable, setIsEditable] = useState(false);
   const [currentUserEmail, setCurrentUserEmail] = useState("");
@@ -60,7 +61,7 @@ export default function EditorPage({
   const contentRef = useRef(content);
   const editorPaneRef = useRef<HTMLDivElement>(null);
   const nextSelectionRef = useRef<{ start: number; end: number } | null>(null);
-  const channelRef = useRef<any>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
   // The newest edit seen so far. Ties are broken by clientId so that everyone
   // settles on the same text.
   const lastUpdateRef = useRef({ ts: 0, clientId: "" });

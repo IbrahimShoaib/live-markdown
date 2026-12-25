@@ -32,40 +32,39 @@ export default function DashboardPage() {
   const supabase = createClient();
 
   useEffect(() => {
+    async function fetchDocuments() {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+
+      const { data: shared, error: sharedError } = await supabase
+        .from("document_collaborators")
+        .select("document_id")
+        .eq("user_id", user.id);
+      const sharedIds = (shared ?? []).map((row) => row.document_id).join(",");
+
+      // Anyone can read a public document, so ask only for the ones that are mine
+      // or were shared with me.
+      const { data, error } = await supabase
+        .from("documents")
+        .select("id, title, updated_at")
+        .or(`owner_id.eq.${user.id},id.in.(${sharedIds})`)
+        .order("updated_at", { ascending: false });
+
+      if (data) setDocuments(data);
+      if (error || sharedError) {
+        setErrorMessage("Could not load all your documents. Please try again.");
+      }
+      setIsLoading(false);
+    }
+
     fetchDocuments();
-  }, []);
-
-  async function fetchDocuments() {
-    setIsLoading(true);
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      router.push("/login");
-      return;
-    }
-
-    const { data: shared, error: sharedError } = await supabase
-      .from("document_collaborators")
-      .select("document_id")
-      .eq("user_id", user.id);
-    const sharedIds = (shared ?? []).map((row) => row.document_id).join(",");
-
-    // Anyone can read a public document, so ask only for the ones that are mine
-    // or were shared with me.
-    const { data, error } = await supabase
-      .from("documents")
-      .select("id, title, updated_at")
-      .or(`owner_id.eq.${user.id},id.in.(${sharedIds})`)
-      .order("updated_at", { ascending: false });
-
-    if (data) setDocuments(data);
-    if (error || sharedError) {
-      setErrorMessage("Could not load all your documents. Please try again.");
-    }
-    setIsLoading(false);
-  }
+  }, [router, supabase]);
 
   async function handleLogout() {
     await supabase.auth.signOut();

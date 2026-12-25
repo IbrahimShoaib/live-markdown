@@ -4,7 +4,7 @@ import { useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Link as LinkIcon, UserPlus, X, Loader2 } from "lucide-react";
 
-type Collaborator = {
+export type Collaborator = {
   id: string;
   user_id: string;
   role: "editor" | "viewer";
@@ -25,7 +25,8 @@ type ShareModalProps = {
   ) => void;
   collaborators: Collaborator[];
   onCollaboratorAdded: () => void;
-  onCollaboratorRemoved: (id: string) => void;
+  /** Resolves to false if the person still has access. */
+  onCollaboratorRemoved: (id: string) => Promise<boolean>;
   currentUserEmail: string;
 };
 
@@ -45,7 +46,9 @@ export default function ShareModal({
   const [role, setRole] = useState<"editor" | "viewer">("editor");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [removeError, setRemoveError] = useState("");
   const [copySuccess, setCopySuccess] = useState(false);
+  const [copyError, setCopyError] = useState("");
 
   const supabase = createClient();
 
@@ -53,8 +56,10 @@ export default function ShareModal({
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (!email) return;
-    if (email === currentUserEmail) {
+    // Supabase stores emails in lowercase
+    const inviteEmail = email.trim().toLowerCase();
+    if (!inviteEmail) return;
+    if (inviteEmail === currentUserEmail.toLowerCase()) {
       setError("You cannot invite yourself.");
       return;
     }
@@ -62,17 +67,19 @@ export default function ShareModal({
     setIsLoading(true);
     setError("");
 
-    // Find user by email (we need a server function or to select from profiles if RLS allows)
-    // Note: Due to RLS, finding users by email requires a specific strategy.
-    // Usually, you would have a backend edge function or a specific view/RPC.
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("id")
-      .eq("email", email)
-      .single();
+    // Other people's profiles aren't readable, so ask the database for just
+    // the ID that belongs to this email.
+    const { data: userId, error: lookupError } = await supabase.rpc(
+      "find_user_by_email",
+      { lookup_email: inviteEmail },
+    );
 
-    if (profileError || !profile) {
-      setError("User not found with this email.");
+    if (lookupError || !userId) {
+      setError(
+        lookupError
+          ? "Could not look up this email. Please try again."
+          : "User not found with this email.",
+      );
       setIsLoading(false);
       return;
     }
@@ -81,7 +88,7 @@ export default function ShareModal({
       .from("document_collaborators")
       .insert({
         document_id: documentId,
-        user_id: profile.id,
+        user_id: userId,
         role: role,
       });
 
@@ -97,6 +104,13 @@ export default function ShareModal({
     }
 
     setIsLoading(false);
+  }
+
+  async function handleRemove(collabId: string) {
+    setRemoveError("");
+    if (!(await onCollaboratorRemoved(collabId))) {
+      setRemoveError("Could not remove this person. They still have access.");
+    }
   }
 
   async function handlePublicToggle(makePublic: boolean) {
@@ -122,12 +136,18 @@ export default function ShareModal({
     }
   }
 
-  function handleCopyLink() {
-    navigator.clipboard.writeText(
-      `${window.location.origin}/editor/${documentId}`,
-    );
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2000);
+  async function handleCopyLink() {
+    setCopyError("");
+    try {
+      // Throws if the browser has no clipboard access, e.g. on plain http
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/editor/${documentId}`,
+      );
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000);
+    } catch {
+      setCopyError("Could not copy. Copy this page's address instead.");
+    }
   }
 
   return (
@@ -224,7 +244,7 @@ export default function ShareModal({
                         {c.role}
                       </span>
                       <button
-                        onClick={() => onCollaboratorRemoved(c.id)}
+                        onClick={() => handleRemove(c.id)}
                         className="text-gray-400 hover:text-red-500 transition-colors p-1"
                       >
                         <X className="w-4 h-4" />
@@ -233,6 +253,9 @@ export default function ShareModal({
                   </div>
                 ))}
               </div>
+              {removeError && (
+                <p className="text-red-500 text-xs">{removeError}</p>
+              )}
             </section>
           )}
 
@@ -284,6 +307,9 @@ export default function ShareModal({
                   <LinkIcon className="w-4 h-4" />
                   {copySuccess ? "Link copied!" : "Copy link"}
                 </button>
+                {copyError && (
+                  <p className="text-red-500 text-xs">{copyError}</p>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
@@ -307,7 +333,7 @@ export default function ShareModal({
   );
 }
 
-function Lock(props: any) {
+function Lock(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
       {...props}

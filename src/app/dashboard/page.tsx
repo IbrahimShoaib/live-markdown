@@ -26,35 +26,45 @@ export default function DashboardPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
   const router = useRouter();
   const supabase = createClient();
 
   useEffect(() => {
+    async function fetchDocuments() {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+
+      const { data: shared, error: sharedError } = await supabase
+        .from("document_collaborators")
+        .select("document_id")
+        .eq("user_id", user.id);
+      const sharedIds = (shared ?? []).map((row) => row.document_id).join(",");
+
+      // Anyone can read a public document, so ask only for the ones that are mine
+      // or were shared with me.
+      const { data, error } = await supabase
+        .from("documents")
+        .select("id, title, updated_at")
+        .or(`owner_id.eq.${user.id},id.in.(${sharedIds})`)
+        .order("updated_at", { ascending: false });
+
+      if (data) setDocuments(data);
+      if (error || sharedError) {
+        setErrorMessage("Could not load all your documents. Please try again.");
+      }
+      setIsLoading(false);
+    }
+
     fetchDocuments();
-  }, []);
-
-  async function fetchDocuments() {
-    setIsLoading(true);
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      router.push("/login");
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from("documents")
-      .select("id, title, updated_at")
-      .order("updated_at", { ascending: false });
-
-    if (!error && data) {
-      setDocuments(data);
-    }
-    setIsLoading(false);
-  }
+  }, [router, supabase]);
 
   async function handleLogout() {
     await supabase.auth.signOut();
@@ -67,7 +77,11 @@ export default function DashboardPage() {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) return;
+    if (!user) {
+      setIsCreating(false);
+      router.push("/login");
+      return;
+    }
 
     const { data, error } = await supabase
       .from("documents")
@@ -85,24 +99,42 @@ export default function DashboardPage() {
     if (!window.confirm("Are you sure you want to delete this document?"))
       return;
 
-    const { error } = await supabase.from("documents").delete().eq("id", id);
-    if (!error) {
+    setErrorMessage("");
+    const { data, error } = await supabase
+      .from("documents")
+      .delete()
+      .eq("id", id)
+      .select("id");
+
+    if (error) {
+      setErrorMessage("Could not delete this document. Please try again.");
+    } else if (data.length === 0) {
+      // Blocked by access rules, which isn't reported as an error
+      setErrorMessage("Only the owner can delete this document.");
+    } else {
       setDocuments((docs) => docs.filter((d) => d.id !== id));
     }
   }
 
   async function renameDocument(id: string) {
-    if (!editTitle.trim()) {
+    const currentTitle = documents.find((d) => d.id === id)?.title;
+    if (!editTitle.trim() || editTitle === currentTitle) {
       setEditingId(null);
       return;
     }
 
-    const { error } = await supabase
+    setErrorMessage("");
+    const { data, error } = await supabase
       .from("documents")
       .update({ title: editTitle, updated_at: new Date().toISOString() })
-      .eq("id", id);
+      .eq("id", id)
+      .select("id");
 
-    if (!error) {
+    if (error) {
+      setErrorMessage("Could not rename this document. Please try again.");
+    } else if (data.length === 0) {
+      setErrorMessage("You don't have permission to rename this document.");
+    } else {
       setDocuments((docs) =>
         docs.map((d) => (d.id === id ? { ...d, title: editTitle } : d)),
       );
@@ -162,7 +194,16 @@ export default function DashboardPage() {
           </button>
         </div>
 
-        {documents.length === 0 ? (
+        {errorMessage && (
+          <p
+            role="alert"
+            className="mb-6 p-3 rounded-lg text-sm bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400"
+          >
+            {errorMessage}
+          </p>
+        )}
+
+        {documents.length === 0 && !errorMessage ? (
           <div className="text-center py-20 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl border-dashed">
             <div className="mx-auto w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4">
               <FileText className="w-8 h-8 text-gray-400 dark:text-gray-500" />

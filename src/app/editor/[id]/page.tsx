@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useCallback, use, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, use, useRef } from "react";
 import { useRouter } from "next/navigation";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/client";
 import { ArrowLeft, Loader2, Users, Share2 } from "lucide-react";
 import debounce from "lodash.debounce";
@@ -13,7 +14,8 @@ import Prism from "prismjs";
 // Import syntax rules and editor styling theme
 import "prismjs/components/prism-markdown";
 import "prismjs/themes/prism-tomorrow.css";
-import ShareModal from "./ShareModal";
+import ShareModal, { type Collaborator } from "./ShareModal";
+import { shiftCursor } from "./shiftCursor";
 
 type ActiveUser = {
   user_id: string;
@@ -21,6 +23,16 @@ type ActiveUser = {
   cursor?: number;
   color?: string;
 };
+
+// Other people's public documents stay hidden unless a request names the one it
+// wants, so that nobody can list them all. See supabase/migrations.
+const LINK_HEADER = "x-document-id";
+
+// A write blocked by access rules isn't an error. It just changes no rows.
+function saveMessage(rows: unknown[] | null, error: unknown) {
+  if (error) return "Error saving";
+  return rows?.length ? "Saved ✓" : "Error: no edit access";
+}
 
 export default function EditorPage({
   params,
@@ -43,66 +55,75 @@ export default function EditorPage({
   const [publicAccessLevel, setPublicAccessLevel] = useState<
     "editor" | "viewer" | null
   >(null);
-  const [collaborators, setCollaborators] = useState<any[]>([]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [isOwner, setIsOwner] = useState(false);
   const [isEditable, setIsEditable] = useState(false);
   const [currentUserEmail, setCurrentUserEmail] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
 
+  const savedTitleRef = useRef("");
   const contentRef = useRef(content);
-  const channelRef = useRef<any>(null);
-  const lastUpdateRef = useRef<number>(0);
+  const editorPaneRef = useRef<HTMLDivElement>(null);
+  const nextSelectionRef = useRef<{ start: number; end: number } | null>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  // The newest edit seen so far. Ties are broken by clientId so that everyone
+  // settles on the same text.
+  const lastUpdateRef = useRef({ ts: 0, clientId: "" });
+  const loadedVersionRef = useRef(0);
   const clientIdRef = useRef<string>(Math.random().toString(36).substring(7));
 
-  useEffect(() => {
-    contentRef.current = content;
-  }, [content]);
+  const editCountRef = useRef(0);
+  const savedEditRef = useRef(0);
+  const saveSoonRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let isMounted = true;
 
     async function initEditor() {
       const { data: sessionData } = await supabase.auth.getSession();
-      const user = sessionData?.session?.user;
+      // Fallback to getUser if session is missing. Nobody signed in is fine:
+      // public documents can be viewed without an account.
+      const activeUser =
+        sessionData?.session?.user ??
+        (await supabase.auth.getUser()).data.user;
 
-      if (!user || !isMounted) {
-        // Fallback to getUser if session is missing
-        const { data: authData } = await supabase.auth.getUser();
-        if (!authData.user) {
-          router.push("/login");
-          return;
-        }
-      }
-
-      const activeUser = user || (await supabase.auth.getUser()).data.user!;
+      // The live channel is private, so it needs to know who is joining
+      await supabase.realtime.setAuth();
 
       // Fetch initial document
       const { data, error } = await supabase
         .from("documents")
         .select("*")
         .eq("id", id)
+        .setHeader(LINK_HEADER, id)
         .maybeSingle();
 
+      // The user already left, so don't open a live connection
+      if (!isMounted) return;
+
       if (error || !data) {
-        if (isMounted) router.push("/dashboard");
+        router.push(activeUser ? "/dashboard" : "/login");
         return;
       }
 
-      if (isMounted) {
-        setTitle(data.title);
-        setContent(data.content || "");
-        setIsPublic(data.is_public);
-        setPublicAccessLevel(data.public_access_level);
+      setTitle(data.title);
+      savedTitleRef.current = data.title;
+      setContent(data.content || "");
+      contentRef.current = data.content || "";
+      loadedVersionRef.current = Date.parse(data.updated_at) || 0;
+      setIsPublic(data.is_public);
+      setPublicAccessLevel(data.public_access_level);
+      setIsLoading(false);
+
+      if (activeUser) {
         setIsOwner(data.owner_id === activeUser.id);
         setCurrentUserEmail(activeUser.email || "");
         setCurrentUserId(activeUser.id);
 
-        let canEdit =
+        const canEdit =
           data.owner_id === activeUser.id ||
           (data.is_public && data.public_access_level === "editor");
         setIsEditable(canEdit);
-
-        setIsLoading(false);
         fetchCollaborators(activeUser.id, canEdit);
       }
 
@@ -114,7 +135,7 @@ export default function EditorPage({
         return `hsl(${hash % 360}, 70%, 50%)`;
       };
 
-      const userProfile: ActiveUser = {
+      const userProfile: ActiveUser | null = activeUser && {
         user_id: activeUser.id,
         email: activeUser.email || "User",
         color: generateColor(activeUser.id),
@@ -129,7 +150,9 @@ export default function EditorPage({
       });
 
       // Set up Realtime subscriptions (Epic 4)
-      const channel = supabase.channel(channelName);
+      const channel = supabase.channel(channelName, {
+        config: { private: true },
+      });
       channelRef.current = channel;
 
       channel
@@ -152,19 +175,40 @@ export default function EditorPage({
         // Handle fast broadcast of text changes + cursors
         .on("broadcast", { event: "editor-update" }, ({ payload }) => {
           if (!isMounted) return;
-          if (payload.clientId !== clientIdRef.current) {
-            if (
-              payload.content !== undefined &&
-              payload.ts >= lastUpdateRef.current
-            ) {
-              lastUpdateRef.current = payload.ts;
-              setContent(payload.content);
+          const { clientId, content: newContent, ts } = payload;
+          const last = lastUpdateRef.current;
+          const isNewer =
+            ts > last.ts || (ts === last.ts && clientId > last.clientId);
+          if (
+            clientId !== clientIdRef.current &&
+            newContent !== undefined &&
+            isNewer
+          ) {
+            lastUpdateRef.current = { ts, clientId };
+
+            // Changing the text moves the cursor to the end, so work out where
+            // it belongs and put it back after the update.
+            const textarea = editorPaneRef.current?.querySelector("textarea");
+            if (textarea && textarea === document.activeElement) {
+              const { start, end } = nextSelectionRef.current ?? {
+                start: textarea.selectionStart,
+                end: textarea.selectionEnd,
+              };
+              const shift = (position: number) =>
+                shiftCursor(contentRef.current, newContent, position);
+              nextSelectionRef.current = {
+                start: shift(start),
+                end: shift(end),
+              };
             }
+
+            contentRef.current = newContent;
+            setContent(newContent);
           }
         })
         // Subscribe and track user presence
         .subscribe((status) => {
-          if (status === "SUBSCRIBED") {
+          if (status === "SUBSCRIBED" && userProfile) {
             channel.track(userProfile);
           }
         });
@@ -179,6 +223,15 @@ export default function EditorPage({
       }
     };
   }, [id, router, supabase]);
+
+  useLayoutEffect(() => {
+    if (!nextSelectionRef.current) return;
+    const { start, end } = nextSelectionRef.current;
+    nextSelectionRef.current = null;
+    editorPaneRef.current
+      ?.querySelector("textarea")
+      ?.setSelectionRange(start, end);
+  }, [content]);
 
   async function fetchCollaborators(userId?: string, currentCanEdit?: boolean) {
     const { data: collabs } = await supabase
@@ -219,42 +272,96 @@ export default function EditorPage({
   }
 
   async function handleRemoveCollaborator(collabId: string) {
-    await supabase.from("document_collaborators").delete().eq("id", collabId);
-    setCollaborators((c) => c.filter((x) => x.id !== collabId));
+    const { data, error } = await supabase
+      .from("document_collaborators")
+      .delete()
+      .eq("id", collabId)
+      .select("id");
+    const removed = !error && data.length > 0;
+    if (removed) setCollaborators((c) => c.filter((x) => x.id !== collabId));
+    return removed;
   }
 
-  // Create a debounced save function specifically for the editor contents
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const debouncedSaveContent = useCallback(
-    debounce(async (documentId: string, newContent: string) => {
-      const { error } = await supabase
-        .from("documents")
-        .update({
-          content: newContent,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", documentId);
+  // Auto-save 3 seconds after the last keystroke, and at least every 5 seconds
+  // while typing (MDL-07). Also save when the user leaves.
+  useEffect(() => {
+    let queue = Promise.resolve();
 
-      if (!error) {
-        setSaveStatus("Saved ✓");
-      } else {
-        setSaveStatus("Error saving");
-      }
-    }, 3000), // 3 seconds timeout (MDL-07 constraints: 3-5 seconds)
-    [],
-  );
+    const saveSoon = debounce(
+      () => {
+        const newContent = contentRef.current;
+        const edit = editCountRef.current;
+        // One save at a time, so a slow one can't land after a newer one.
+        queue = queue
+          .then(async () => {
+            const { data, error } = await supabase
+              .from("documents")
+              .update({
+                content: newContent,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", id)
+              .setHeader(LINK_HEADER, id)
+              .select("id");
+
+            const saved = !error && data.length > 0;
+            if (saved) savedEditRef.current = edit;
+            // If more was typed meanwhile, another save is on its way.
+            if (!saved || edit === editCountRef.current) {
+              setSaveStatus(saveMessage(data, error));
+            }
+          })
+          .catch(() => setSaveStatus("Error saving"));
+      },
+      3000,
+      { maxWait: 5000 },
+    );
+    saveSoonRef.current = saveSoon;
+
+    /** Saves right away if needed. Returns whether anything was unsaved. */
+    function saveNow() {
+      if (editCountRef.current === savedEditRef.current) return false;
+      saveSoon();
+      saveSoon.flush();
+      return true;
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === "hidden") saveNow();
+    }
+    // Browsers freeze the page while asking "Leave site?", so this save only
+    // goes out if the user stays. Leaving drops what the browser warned about.
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (saveNow()) e.preventDefault();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      saveNow();
+    };
+  }, [id, supabase]);
 
   // Handle live content changes
   function handleContentChange(newContent: string) {
     if (!isEditable) return;
     setContent(newContent);
+    contentRef.current = newContent;
+    editCountRef.current += 1;
     setSaveStatus("Saving...");
-    debouncedSaveContent(id, newContent);
+    saveSoonRef.current?.();
 
     // Broadcast fast text edits directly to connected clients (MDL-13)
     if (channelRef.current && currentUserId) {
-      const ts = Date.now();
-      lastUpdateRef.current = ts;
+      // Always stamp an edit newer than the text it was made on. Relying on the
+      // clock alone means edits from a slow clock get ignored.
+      const ts = Math.max(
+        Date.now(),
+        lastUpdateRef.current.ts + 1,
+        loadedVersionRef.current + 1,
+      );
+      lastUpdateRef.current = { ts, clientId: clientIdRef.current };
       channelRef.current.send({
         type: "broadcast",
         event: "editor-update",
@@ -271,21 +378,19 @@ export default function EditorPage({
   // Handle manual title changes (auto-save on blur or Enter)
   async function handleTitleSave() {
     if (!isEditable) return;
-    if (!title.trim()) {
-      setTitle("Untitled Document");
+    if (!title.trim() || title === savedTitleRef.current) {
+      setTitle(savedTitleRef.current);
       return;
     }
     setSaveStatus("Saving...");
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("documents")
       .update({ title, updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    if (!error) {
-      setSaveStatus("Saved ✓");
-    } else {
-      setSaveStatus("Error");
-    }
+      .eq("id", id)
+      .setHeader(LINK_HEADER, id)
+      .select("id");
+    if (data?.length) savedTitleRef.current = title;
+    setSaveStatus(saveMessage(data, error));
   }
 
   if (isLoading) {
@@ -369,7 +474,10 @@ export default function EditorPage({
       {/* Split Pane Interface */}
       <div className="flex-1 flex overflow-hidden">
         {/* Editor Pane (Left) */}
-        <div className="w-1/2 h-full border-r border-gray-200 dark:border-gray-800 overflow-y-auto bg-gray-50 dark:bg-gray-950 relative">
+        <div
+          ref={editorPaneRef}
+          className="w-1/2 h-full border-r border-gray-200 dark:border-gray-800 overflow-y-auto bg-gray-50 dark:bg-gray-950 relative"
+        >
           {!isEditable && (
             <div className="absolute top-4 right-4 z-10 bg-black/80 text-white text-xs px-2 py-1 rounded">
               View Only

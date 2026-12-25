@@ -78,7 +78,11 @@ export default function DashboardPage() {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) return;
+    if (!user) {
+      setIsCreating(false);
+      router.push("/login");
+      return;
+    }
 
     const { data, error } = await supabase
       .from("documents")
@@ -114,7 +118,8 @@ export default function DashboardPage() {
   }
 
   async function renameDocument(id: string) {
-    if (!editTitle.trim()) {
+    const currentTitle = documents.find((d) => d.id === id)?.title;
+    if (!editTitle.trim() || editTitle === currentTitle) {
       setEditingId(null);
       return;
     }

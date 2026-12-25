@@ -48,6 +48,7 @@ export default function ShareModal({
   const [error, setError] = useState("");
   const [removeError, setRemoveError] = useState("");
   const [copySuccess, setCopySuccess] = useState(false);
+  const [copyError, setCopyError] = useState("");
 
   const supabase = createClient();
 
@@ -133,12 +134,18 @@ export default function ShareModal({
     }
   }
 
-  function handleCopyLink() {
-    navigator.clipboard.writeText(
-      `${window.location.origin}/editor/${documentId}`,
-    );
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2000);
+  async function handleCopyLink() {
+    setCopyError("");
+    try {
+      // Throws if the browser has no clipboard access, e.g. on plain http
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/editor/${documentId}`,
+      );
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000);
+    } catch {
+      setCopyError("Could not copy. Copy this page's address instead.");
+    }
   }
 
   return (
@@ -298,6 +305,9 @@ export default function ShareModal({
                   <LinkIcon className="w-4 h-4" />
                   {copySuccess ? "Link copied!" : "Copy link"}
                 </button>
+                {copyError && (
+                  <p className="text-red-500 text-xs">{copyError}</p>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-lg">

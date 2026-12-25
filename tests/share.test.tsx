@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { backend } from "./fake-supabase";
 import { openEditor, tick } from "./helpers";
 
@@ -74,5 +74,34 @@ describe("removing someone", () => {
     await removeBob();
     expect(screen.queryByText("bob@x.com")).not.toBeNull();
     expect(screen.queryByText(/still have access/)).not.toBeNull();
+  });
+});
+
+describe("copy link", () => {
+  async function copyLink(clipboard: unknown) {
+    vi.stubGlobal("navigator", { ...navigator, clipboard });
+    backend.tables.documents[0].is_public = true;
+    await openShareModal();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Copy link"));
+    });
+  }
+
+  test("copies the link", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    await copyLink({ writeText });
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/\/editor\/d1$/),
+    );
+    expect(screen.queryByText("Link copied!")).not.toBeNull();
+  });
+
+  test.each([
+    ["is unavailable", undefined],
+    ["refuses", { writeText: () => Promise.reject(new Error("denied")) }],
+  ])("says so when the clipboard %s", async (_name, clipboard) => {
+    await copyLink(clipboard);
+    expect(screen.queryByText("Link copied!")).toBeNull();
+    expect(screen.queryByText(/Could not copy/)).not.toBeNull();
   });
 });

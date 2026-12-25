@@ -192,3 +192,65 @@ test("a signed-in user goes to the dashboard for a document they can't read", as
   await openEditor();
   expect(router.push).toHaveBeenCalledWith("/dashboard");
 });
+
+describe("cursor", () => {
+  test.each([
+    ["after it stays put", "hello world", 2],
+    ["before it moves along", "oh, hello", 6],
+  ])("someone else typing %s", async (_name, content, expected) => {
+    await openEditor();
+    textarea().focus();
+    textarea().setSelectionRange(2, 2);
+    await peerEdit(content);
+    expect(textarea().selectionStart).toBe(expected);
+    expect(textarea().selectionEnd).toBe(expected);
+  });
+});
+
+describe("leaving before the document has loaded", () => {
+  test("does not leave a live connection open", async () => {
+    backend.readDelay = 500;
+    const view = await openEditor(0);
+    view.unmount();
+    await tick(3000);
+    expect(backend.channels).toEqual([]);
+  });
+
+  test("does not break live updates after coming back", async () => {
+    backend.readDelay = 500;
+    const view = await openEditor(0);
+    view.unmount();
+    backend.readDelay = 0;
+    await openEditor();
+    await tick(3000);
+    await peerEdit("still live");
+    expect(textarea().value).toBe("still live");
+  });
+});
+
+describe("title", () => {
+  async function editTitle(value: string) {
+    await openEditor();
+    fireEvent.change(titleInput(), { target: { value } });
+    await act(async () => {
+      fireEvent.blur(titleInput());
+    });
+    await tick();
+  }
+
+  test("is saved when changed", async () => {
+    await editTitle("New title");
+    expect(backend.tables.documents[0].title).toBe("New title");
+  });
+
+  test("goes back to the saved one when cleared", async () => {
+    await editTitle("  ");
+    expect(titleInput().value).toBe("Doc");
+    expect(backend.writes).toEqual([]);
+  });
+
+  test("clicking in and out does not count as an edit", async () => {
+    await editTitle("Doc");
+    expect(backend.writes).toEqual([]);
+  });
+});

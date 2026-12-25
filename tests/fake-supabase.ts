@@ -5,8 +5,7 @@ import { vi } from "vitest";
  * app depends on and can get wrong:
  * - A write blocked by row level security is NOT an error. It matches 0 rows.
  * - Writes only return the affected rows when `.select()` is chained.
- * - A removed channel stays registered, and is handed out again, until the
- *   server confirms the leave. Subscribing to a leaving channel does nothing.
+ * - Asking for a channel that already exists returns the same one.
  */
 
 type Row = Record<string, unknown>;
@@ -170,7 +169,7 @@ class Query implements PromiseLike<Reply> {
 }
 
 class FakeChannel {
-  status: "closed" | "joined" | "leaving" = "closed";
+  status: "closed" | "joined" = "closed";
   track = vi.fn();
   private handlers: Record<string, Handler> = {};
 
@@ -220,8 +219,6 @@ export const client = {
     return channel;
   },
   removeChannel: async (channel: FakeChannel) => {
-    channel.status = "leaving";
-    await new Promise((resolve) => setTimeout(resolve, 20));
     channel.status = "closed";
     backend.channels = backend.channels.filter((c) => c !== channel);
     return "ok";

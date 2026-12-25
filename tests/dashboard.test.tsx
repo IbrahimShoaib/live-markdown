@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { backend } from "./fake-supabase";
+import { backend, router } from "./fake-supabase";
 import { openDashboard, tick } from "./helpers";
 
 async function deleteDoc() {
@@ -37,6 +37,24 @@ test("a document I rename shows its new title", async () => {
   await openDashboard();
   await renameDoc("Renamed");
   expect(screen.queryByText("Renamed")).not.toBeNull();
+});
+
+test("leaving a title unchanged does not count as an edit", async () => {
+  await openDashboard();
+  await renameDoc("Doc");
+  expect(backend.writes).toEqual([]);
+});
+
+test("New Document sends me to login if my session has expired", async () => {
+  await openDashboard();
+  backend.user = null;
+  const button = screen.getByText("New Document").closest("button")!;
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  await tick();
+  expect(router.push).toHaveBeenCalledWith("/login");
+  expect(button.disabled).toBe(false);
 });
 
 describe("access", () => {

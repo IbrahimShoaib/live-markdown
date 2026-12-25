@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, use, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { ArrowLeft, Loader2, Users, Share2 } from "lucide-react";
@@ -14,6 +14,7 @@ import Prism from "prismjs";
 import "prismjs/components/prism-markdown";
 import "prismjs/themes/prism-tomorrow.css";
 import ShareModal from "./ShareModal";
+import { shiftCursor } from "./shiftCursor";
 
 type ActiveUser = {
   user_id: string;
@@ -55,7 +56,10 @@ export default function EditorPage({
   const [currentUserEmail, setCurrentUserEmail] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
 
+  const savedTitleRef = useRef("");
   const contentRef = useRef(content);
+  const editorPaneRef = useRef<HTMLDivElement>(null);
+  const nextSelectionRef = useRef<{ start: number; end: number } | null>(null);
   const channelRef = useRef<any>(null);
   // The newest edit seen so far. Ties are broken by clientId so that everyone
   // settles on the same text.
@@ -85,31 +89,33 @@ export default function EditorPage({
         .eq("id", id)
         .maybeSingle();
 
+      // The user already left, so don't open a live connection
+      if (!isMounted) return;
+
       if (error || !data) {
-        if (isMounted) router.push(activeUser ? "/dashboard" : "/login");
+        router.push(activeUser ? "/dashboard" : "/login");
         return;
       }
 
-      if (isMounted) {
-        setTitle(data.title);
-        setContent(data.content || "");
-        contentRef.current = data.content || "";
-        loadedVersionRef.current = Date.parse(data.updated_at) || 0;
-        setIsPublic(data.is_public);
-        setPublicAccessLevel(data.public_access_level);
-        setIsLoading(false);
+      setTitle(data.title);
+      savedTitleRef.current = data.title;
+      setContent(data.content || "");
+      contentRef.current = data.content || "";
+      loadedVersionRef.current = Date.parse(data.updated_at) || 0;
+      setIsPublic(data.is_public);
+      setPublicAccessLevel(data.public_access_level);
+      setIsLoading(false);
 
-        if (activeUser) {
-          setIsOwner(data.owner_id === activeUser.id);
-          setCurrentUserEmail(activeUser.email || "");
-          setCurrentUserId(activeUser.id);
+      if (activeUser) {
+        setIsOwner(data.owner_id === activeUser.id);
+        setCurrentUserEmail(activeUser.email || "");
+        setCurrentUserId(activeUser.id);
 
-          const canEdit =
-            data.owner_id === activeUser.id ||
-            (data.is_public && data.public_access_level === "editor");
-          setIsEditable(canEdit);
-          fetchCollaborators(activeUser.id, canEdit);
-        }
+        const canEdit =
+          data.owner_id === activeUser.id ||
+          (data.is_public && data.public_access_level === "editor");
+        setIsEditable(canEdit);
+        fetchCollaborators(activeUser.id, canEdit);
       }
 
       // Generate a stable color via hash
@@ -168,6 +174,23 @@ export default function EditorPage({
             isNewer
           ) {
             lastUpdateRef.current = { ts, clientId };
+
+            // Changing the text moves the cursor to the end, so work out where
+            // it belongs and put it back after the update.
+            const textarea = editorPaneRef.current?.querySelector("textarea");
+            if (textarea && textarea === document.activeElement) {
+              const { start, end } = nextSelectionRef.current ?? {
+                start: textarea.selectionStart,
+                end: textarea.selectionEnd,
+              };
+              const shift = (position: number) =>
+                shiftCursor(contentRef.current, newContent, position);
+              nextSelectionRef.current = {
+                start: shift(start),
+                end: shift(end),
+              };
+            }
+
             contentRef.current = newContent;
             setContent(newContent);
           }
@@ -189,6 +212,15 @@ export default function EditorPage({
       }
     };
   }, [id, router, supabase]);
+
+  useLayoutEffect(() => {
+    if (!nextSelectionRef.current) return;
+    const { start, end } = nextSelectionRef.current;
+    nextSelectionRef.current = null;
+    editorPaneRef.current
+      ?.querySelector("textarea")
+      ?.setSelectionRange(start, end);
+  }, [content]);
 
   async function fetchCollaborators(userId?: string, currentCanEdit?: boolean) {
     const { data: collabs } = await supabase
@@ -333,8 +365,8 @@ export default function EditorPage({
   // Handle manual title changes (auto-save on blur or Enter)
   async function handleTitleSave() {
     if (!isEditable) return;
-    if (!title.trim()) {
-      setTitle("Untitled Document");
+    if (!title.trim() || title === savedTitleRef.current) {
+      setTitle(savedTitleRef.current);
       return;
     }
     setSaveStatus("Saving...");
@@ -343,6 +375,7 @@ export default function EditorPage({
       .update({ title, updated_at: new Date().toISOString() })
       .eq("id", id)
       .select("id");
+    if (data?.length) savedTitleRef.current = title;
     setSaveStatus(saveMessage(data, error));
   }
 
@@ -427,7 +460,10 @@ export default function EditorPage({
       {/* Split Pane Interface */}
       <div className="flex-1 flex overflow-hidden">
         {/* Editor Pane (Left) */}
-        <div className="w-1/2 h-full border-r border-gray-200 dark:border-gray-800 overflow-y-auto bg-gray-50 dark:bg-gray-950 relative">
+        <div
+          ref={editorPaneRef}
+          className="w-1/2 h-full border-r border-gray-200 dark:border-gray-800 overflow-y-auto bg-gray-50 dark:bg-gray-950 relative"
+        >
           {!isEditable && (
             <div className="absolute top-4 right-4 z-10 bg-black/80 text-white text-xs px-2 py-1 rounded">
               View Only

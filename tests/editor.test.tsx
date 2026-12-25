@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { backend, router } from "./fake-supabase";
+import { backend, client, router } from "./fake-supabase";
 import {
   contentSaves,
   openEditor,
@@ -252,5 +252,30 @@ describe("title", () => {
   test("clicking in and out does not count as an edit", async () => {
     await editTitle("Doc");
     expect(backend.writes).toEqual([]);
+  });
+});
+
+test("the live channel is private and joined as the signed-in user", async () => {
+  await openEditor();
+  expect(backend.channels[0].isPrivate).toBe(true);
+  expect(client.realtime.setAuth).toHaveBeenCalled();
+});
+
+test("a public document shared as editor can be edited by its link", async () => {
+  Object.assign(backend.tables.documents[0], {
+    owner_id: "stranger",
+    is_public: true,
+    public_access_level: "editor",
+  });
+  await openEditor();
+  type("x");
+  fireEvent.change(titleInput(), { target: { value: "New title" } });
+  await act(async () => {
+    fireEvent.blur(titleInput());
+  });
+  await tick(3100);
+  expect(backend.tables.documents[0]).toMatchObject({
+    content: "x",
+    title: "New title",
   });
 });

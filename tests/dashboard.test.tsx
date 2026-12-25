@@ -59,6 +59,8 @@ test("New Document sends me to login if my session has expired", async () => {
 
 describe("access", () => {
   test("documents shared with me are listed, strangers' public ones are not", async () => {
+    // The app must not rely on the database hiding them
+    backend.publicDocsNeedLink = false;
     const stranger = { owner_id: "x", updated_at: "2026-01-01T00:00:00.000Z" };
     backend.tables.documents.push(
       { ...stranger, id: "d2", title: "Shared with me", is_public: false },

@@ -6,6 +6,8 @@ import { vi } from "vitest";
  * - A write blocked by row level security is NOT an error. It matches 0 rows.
  * - Writes only return the affected rows when `.select()` is chained.
  * - Asking for a channel that already exists returns the same one.
+ * - Other people's public documents are hidden unless the request names them,
+ *   and only the profiles of people you share documents with are readable.
  */
 
 type Row = Record<string, unknown>;
@@ -24,6 +26,7 @@ function initialState() {
     signUp: { session: null as { user: User } | null },
     /** Simulates row level security refusing updates and deletes. */
     blockWrites: false,
+    publicDocsNeedLink: true,
     /** Simulates updates and deletes failing outright, e.g. no network. */
     writeError: null as DbError | null,
     readError: null as DbError | null,
@@ -58,6 +61,7 @@ export function resetBackend() {
   backend = initialState();
   router.push.mockClear();
   router.refresh.mockClear();
+  client.realtime.setAuth.mockClear();
 }
 
 const wait = (ms: number) =>
@@ -80,6 +84,7 @@ class Query implements PromiseLike<Reply> {
   private filters: ((row: Row) => boolean)[] = [];
   private returning = false;
   private one: "single" | "maybeSingle" | null = null;
+  private link?: string;
 
   constructor(private table: string) {}
 
@@ -116,6 +121,10 @@ class Query implements PromiseLike<Reply> {
   order() {
     return this;
   }
+  setHeader(name: string, value: string) {
+    if (name === "x-document-id") this.link = value;
+    return this;
+  }
   single() {
     this.one = "single";
     return this;
@@ -123,6 +132,24 @@ class Query implements PromiseLike<Reply> {
   maybeSingle() {
     this.one = "maybeSingle";
     return this;
+  }
+
+  /** The database's read rules, for the cases the app has to handle. */
+  private canRead(row: Row) {
+    const userId = backend.user?.id;
+    const shares = backend.tables.document_collaborators;
+    if (this.table === "profiles") {
+      return row.id === userId || shares.some((s) => s.user_id === row.id);
+    }
+    if (this.table === "documents" && row.is_public) {
+      return (
+        !backend.publicDocsNeedLink ||
+        row.id === this.link ||
+        (!!userId && row.owner_id === userId) ||
+        shares.some((s) => s.document_id === row.id && s.user_id === userId)
+      );
+    }
+    return true;
   }
 
   private async run() {
@@ -136,8 +163,9 @@ class Query implements PromiseLike<Reply> {
       return this.reply([row]);
     }
 
-    const rows = backend.tables[table].filter((row) =>
-      this.filters.every((matches) => matches(row)),
+    const rows = backend.tables[table].filter(
+      (row) =>
+        this.canRead(row) && this.filters.every((matches) => matches(row)),
     );
     if (op === "select") {
       if (backend.readError) return { data: null, error: backend.readError };
@@ -173,7 +201,10 @@ class FakeChannel {
   track = vi.fn();
   private handlers: Record<string, Handler> = {};
 
-  constructor(public topic: string) {}
+  constructor(
+    public topic: string,
+    public isPrivate: boolean,
+  ) {}
 
   on(type: string, _filter: unknown, handler: Handler) {
     this.handlers[type] = handler;
@@ -210,11 +241,20 @@ export const client = {
   },
   from: (table: string) => new Query(table),
   getChannels: () => backend.channels,
-  channel: (name: string) => {
+  realtime: { setAuth: vi.fn(async () => {}) },
+  rpc: async (name: string, args: { lookup_email: string }) => {
+    if (name !== "find_user_by_email") throw new Error(`Unknown rpc ${name}`);
+    if (backend.readError) return { data: null, error: backend.readError };
+    const match = backend.tables.profiles.find(
+      (row) => row.email === args.lookup_email.trim().toLowerCase(),
+    );
+    return { data: match?.id ?? null, error: null };
+  },
+  channel: (name: string, options?: { config?: { private?: boolean } }) => {
     const topic = `realtime:${name}`;
     const existing = backend.channels.find((c) => c.topic === topic);
     if (existing) return existing;
-    const channel = new FakeChannel(topic);
+    const channel = new FakeChannel(topic, !!options?.config?.private);
     backend.channels.push(channel);
     return channel;
   },

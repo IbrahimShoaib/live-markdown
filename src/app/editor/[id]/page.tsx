@@ -24,6 +24,10 @@ type ActiveUser = {
   color?: string;
 };
 
+// Other people's public documents stay hidden unless a request names the one it
+// wants, so that nobody can list them all. See supabase/migrations.
+const LINK_HEADER = "x-document-id";
+
 // A write blocked by access rules isn't an error. It just changes no rows.
 function saveMessage(rows: unknown[] | null, error: unknown) {
   if (error) return "Error saving";
@@ -83,11 +87,15 @@ export default function EditorPage({
         sessionData?.session?.user ??
         (await supabase.auth.getUser()).data.user;
 
+      // The live channel is private, so it needs to know who is joining
+      await supabase.realtime.setAuth();
+
       // Fetch initial document
       const { data, error } = await supabase
         .from("documents")
         .select("*")
         .eq("id", id)
+        .setHeader(LINK_HEADER, id)
         .maybeSingle();
 
       // The user already left, so don't open a live connection
@@ -142,7 +150,9 @@ export default function EditorPage({
       });
 
       // Set up Realtime subscriptions (Epic 4)
-      const channel = supabase.channel(channelName);
+      const channel = supabase.channel(channelName, {
+        config: { private: true },
+      });
       channelRef.current = channel;
 
       channel
@@ -291,6 +301,7 @@ export default function EditorPage({
                 updated_at: new Date().toISOString(),
               })
               .eq("id", id)
+              .setHeader(LINK_HEADER, id)
               .select("id");
 
             const saved = !error && data.length > 0;
@@ -376,6 +387,7 @@ export default function EditorPage({
       .from("documents")
       .update({ title, updated_at: new Date().toISOString() })
       .eq("id", id)
+      .setHeader(LINK_HEADER, id)
       .select("id");
     if (data?.length) savedTitleRef.current = title;
     setSaveStatus(saveMessage(data, error));

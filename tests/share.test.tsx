@@ -40,6 +40,20 @@ test("I can't invite myself using different capitals", async () => {
   expect(screen.queryByText("You cannot invite yourself.")).not.toBeNull();
 });
 
+test("inviting someone without an account says so", async () => {
+  await openShareModal();
+  await invite("nobody@x.com");
+  expect(screen.queryByText("User not found with this email.")).not.toBeNull();
+});
+
+test("a failed lookup is not reported as a missing user", async () => {
+  await openShareModal();
+  backend.readError = { message: "network" };
+  await invite("bob@x.com");
+  expect(screen.queryByText("User not found with this email.")).toBeNull();
+  expect(screen.queryByText(/Could not look up/)).not.toBeNull();
+});
+
 describe("removing someone", () => {
   async function removeBob() {
     backend.tables.document_collaborators.push({

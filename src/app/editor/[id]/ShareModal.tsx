@@ -67,17 +67,19 @@ export default function ShareModal({
     setIsLoading(true);
     setError("");
 
-    // Find user by email (we need a server function or to select from profiles if RLS allows)
-    // Note: Due to RLS, finding users by email requires a specific strategy.
-    // Usually, you would have a backend edge function or a specific view/RPC.
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("id")
-      .eq("email", inviteEmail)
-      .single();
+    // Other people's profiles aren't readable, so ask the database for just
+    // the ID that belongs to this email.
+    const { data: userId, error: lookupError } = await supabase.rpc(
+      "find_user_by_email",
+      { lookup_email: inviteEmail },
+    );
 
-    if (profileError || !profile) {
-      setError("User not found with this email.");
+    if (lookupError || !userId) {
+      setError(
+        lookupError
+          ? "Could not look up this email. Please try again."
+          : "User not found with this email.",
+      );
       setIsLoading(false);
       return;
     }
@@ -86,7 +88,7 @@ export default function ShareModal({
       .from("document_collaborators")
       .insert({
         document_id: documentId,
-        user_id: profile.id,
+        user_id: userId,
         role: role,
       });
 

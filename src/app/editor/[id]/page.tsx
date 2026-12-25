@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, use, useRef } from "react";
+import { useEffect, useState, use, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { ArrowLeft, Loader2, Users, Share2 } from "lucide-react";
@@ -21,6 +21,12 @@ type ActiveUser = {
   cursor?: number;
   color?: string;
 };
+
+// A write blocked by access rules isn't an error. It just changes no rows.
+function saveMessage(rows: unknown[] | null, error: unknown) {
+  if (error) return "Error saving";
+  return rows?.length ? "Saved ✓" : "Error: no edit access";
+}
 
 export default function EditorPage({
   params,
@@ -51,12 +57,15 @@ export default function EditorPage({
 
   const contentRef = useRef(content);
   const channelRef = useRef<any>(null);
-  const lastUpdateRef = useRef<number>(0);
+  // The newest edit seen so far. Ties are broken by clientId so that everyone
+  // settles on the same text.
+  const lastUpdateRef = useRef({ ts: 0, clientId: "" });
+  const loadedVersionRef = useRef(0);
   const clientIdRef = useRef<string>(Math.random().toString(36).substring(7));
 
-  useEffect(() => {
-    contentRef.current = content;
-  }, [content]);
+  const editCountRef = useRef(0);
+  const savedEditRef = useRef(0);
+  const saveSoonRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -91,6 +100,8 @@ export default function EditorPage({
       if (isMounted) {
         setTitle(data.title);
         setContent(data.content || "");
+        contentRef.current = data.content || "";
+        loadedVersionRef.current = Date.parse(data.updated_at) || 0;
         setIsPublic(data.is_public);
         setPublicAccessLevel(data.public_access_level);
         setIsOwner(data.owner_id === activeUser.id);
@@ -152,14 +163,18 @@ export default function EditorPage({
         // Handle fast broadcast of text changes + cursors
         .on("broadcast", { event: "editor-update" }, ({ payload }) => {
           if (!isMounted) return;
-          if (payload.clientId !== clientIdRef.current) {
-            if (
-              payload.content !== undefined &&
-              payload.ts >= lastUpdateRef.current
-            ) {
-              lastUpdateRef.current = payload.ts;
-              setContent(payload.content);
-            }
+          const { clientId, content: newContent, ts } = payload;
+          const last = lastUpdateRef.current;
+          const isNewer =
+            ts > last.ts || (ts === last.ts && clientId > last.clientId);
+          if (
+            clientId !== clientIdRef.current &&
+            newContent !== undefined &&
+            isNewer
+          ) {
+            lastUpdateRef.current = { ts, clientId };
+            contentRef.current = newContent;
+            setContent(newContent);
           }
         })
         // Subscribe and track user presence
@@ -223,38 +238,84 @@ export default function EditorPage({
     setCollaborators((c) => c.filter((x) => x.id !== collabId));
   }
 
-  // Create a debounced save function specifically for the editor contents
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const debouncedSaveContent = useCallback(
-    debounce(async (documentId: string, newContent: string) => {
-      const { error } = await supabase
-        .from("documents")
-        .update({
-          content: newContent,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", documentId);
+  // Auto-save 3 seconds after the last keystroke, and at least every 5 seconds
+  // while typing (MDL-07). Also save when the user leaves.
+  useEffect(() => {
+    let queue = Promise.resolve();
 
-      if (!error) {
-        setSaveStatus("Saved ✓");
-      } else {
-        setSaveStatus("Error saving");
-      }
-    }, 3000), // 3 seconds timeout (MDL-07 constraints: 3-5 seconds)
-    [],
-  );
+    const saveSoon = debounce(
+      () => {
+        const newContent = contentRef.current;
+        const edit = editCountRef.current;
+        // One save at a time, so a slow one can't land after a newer one.
+        queue = queue
+          .then(async () => {
+            const { data, error } = await supabase
+              .from("documents")
+              .update({
+                content: newContent,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", id)
+              .select("id");
+
+            const saved = !error && data.length > 0;
+            if (saved) savedEditRef.current = edit;
+            // If more was typed meanwhile, another save is on its way.
+            if (!saved || edit === editCountRef.current) {
+              setSaveStatus(saveMessage(data, error));
+            }
+          })
+          .catch(() => setSaveStatus("Error saving"));
+      },
+      3000,
+      { maxWait: 5000 },
+    );
+    saveSoonRef.current = saveSoon;
+
+    /** Saves right away if needed. Returns whether anything was unsaved. */
+    function saveNow() {
+      if (editCountRef.current === savedEditRef.current) return false;
+      saveSoon();
+      saveSoon.flush();
+      return true;
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === "hidden") saveNow();
+    }
+    // Asking before the tab closes also gives the save time to finish.
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (saveNow()) e.preventDefault();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      saveNow();
+    };
+  }, [id, supabase]);
 
   // Handle live content changes
   function handleContentChange(newContent: string) {
     if (!isEditable) return;
     setContent(newContent);
+    contentRef.current = newContent;
+    editCountRef.current += 1;
     setSaveStatus("Saving...");
-    debouncedSaveContent(id, newContent);
+    saveSoonRef.current?.();
 
     // Broadcast fast text edits directly to connected clients (MDL-13)
     if (channelRef.current && currentUserId) {
-      const ts = Date.now();
-      lastUpdateRef.current = ts;
+      // Always stamp an edit newer than the text it was made on. Relying on the
+      // clock alone means edits from a slow clock get ignored.
+      const ts = Math.max(
+        Date.now(),
+        lastUpdateRef.current.ts + 1,
+        loadedVersionRef.current + 1,
+      );
+      lastUpdateRef.current = { ts, clientId: clientIdRef.current };
       channelRef.current.send({
         type: "broadcast",
         event: "editor-update",
@@ -276,16 +337,12 @@ export default function EditorPage({
       return;
     }
     setSaveStatus("Saving...");
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("documents")
       .update({ title, updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    if (!error) {
-      setSaveStatus("Saved ✓");
-    } else {
-      setSaveStatus("Error");
-    }
+      .eq("id", id)
+      .select("id");
+    setSaveStatus(saveMessage(data, error));
   }
 
   if (isLoading) {

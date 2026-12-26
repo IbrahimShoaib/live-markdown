@@ -25,13 +25,9 @@ const markdown = new Language(
 );
 
 const layout = EditorView.theme({
-  "&": { height: "100%", fontSize: "15px" },
+  "&": { height: "100%" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": {
-    fontFamily:
-      '"Fira Code", "JetBrains Mono", "SFMono-Regular", monospace',
-    lineHeight: "1.625",
-  },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit" },
   ".cm-content": { padding: "32px" },
   ".cm-line": { padding: "0" },
   // Always show whose cursor it is, not only when pointing at it (MDL-15)
@@ -91,7 +87,7 @@ export default function MarkdownEditor({
   return (
     <div
       ref={paneRef}
-      className={`h-full ${isEditable ? "" : "opacity-70 cursor-not-allowed"}`}
+      className={`markdown-font h-full ${isEditable ? "" : "opacity-70 cursor-not-allowed"}`}
     />
   );
 }

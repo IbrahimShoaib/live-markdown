@@ -4,8 +4,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { act, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import DashboardPage from "@/app/dashboard/page";
-import { LiveDocument, type StoredUpdate } from "@/app/editor/[id]/liveDocument";
+import { LiveDocument } from "@/app/editor/[id]/liveDocument";
 import EditorPage from "@/app/editor/[id]/page";
+// The page loads these two when it opens. Have them ready, so it doesn't wait.
+import "@/app/editor/[id]/MarkdownEditor";
+import "@/app/editor/[id]/Preview";
+import type { StoredUpdate } from "@/app/editor/[id]/storedDocument";
 import { backend, bob, createOtherClient } from "./fake-supabase";
 
 /** Moves the fake clock forward and lets pending work finish. */

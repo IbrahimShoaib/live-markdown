@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect, useState, use, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { ArrowLeft, Loader2, Share2 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeHighlight from "rehype-highlight";
-import {
-  LINK_HEADER,
-  LiveDocument,
-  PAGE_SIZE,
-  type ActiveUser,
-} from "./liveDocument";
-import MarkdownEditor from "./MarkdownEditor";
+import type { ActiveUser, LiveDocument } from "./liveDocument";
+import type MarkdownEditor from "./MarkdownEditor";
 import ShareModal, { type Collaborator } from "./ShareModal";
+import { LINK_HEADER, PAGE_SIZE } from "./storedDocument";
+
+// Most of this page's code isn't needed to show the text, so it loads while the
+// document is being requested.
+const loadPreview = () => import("./Preview");
+const loadSync = () =>
+  Promise.all([import("./liveDocument"), import("./MarkdownEditor")]);
+const Preview = dynamic(loadPreview, { ssr: false });
 
 // A write blocked by access rules isn't an error. It just changes no rows.
 function saveMessage(rows: unknown[] | null, error: unknown) {
@@ -34,7 +35,8 @@ export default function EditorPage({
   const supabase = createClient();
 
   const [title, setTitle] = useState("Untitled Document");
-  const [content, setContent] = useState("");
+  /** The text as it was when the page opened. */
+  const [initialText, setInitialText] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<string>("");
   const [activeUsers, setActiveUsers] = useState<ActiveUser[]>([]);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -46,7 +48,12 @@ export default function EditorPage({
   const [isOwner, setIsOwner] = useState(false);
   const [isEditable, setIsEditable] = useState(false);
   const [currentUserEmail, setCurrentUserEmail] = useState("");
-  const [live, setLive] = useState<LiveDocument | null>(null);
+  /** Set once the document can be edited, or followed live. */
+  const [editor, setEditor] = useState<{
+    live: LiveDocument;
+    Editor: typeof MarkdownEditor;
+  } | null>(null);
+  const live = editor?.live ?? null;
 
   const savedTitleRef = useRef("");
 
@@ -55,6 +62,11 @@ export default function EditorPage({
     let opened: LiveDocument | null = null;
 
     async function initEditor() {
+      const sync = loadSync();
+      void loadPreview();
+      // Reported below, where it's needed
+      sync.catch(() => {});
+
       const { data: sessionData } = await supabase.auth.getSession();
       // Fallback to getUser if session is missing. Nobody signed in is fine:
       // public documents can be viewed without an account.
@@ -96,6 +108,23 @@ export default function EditorPage({
               (c) => c.user_id === activeUser.id && c.role === "editor",
             )));
 
+      setInitialText(data.content);
+      setTitle(data.title);
+      savedTitleRef.current = data.title;
+      setIsPublic(data.is_public);
+      setPublicAccessLevel(data.public_access_level);
+      setIsEditable(canEdit);
+      setIsOwner(isMine);
+      setCurrentUserEmail(activeUser?.email ?? "");
+      if (isMine) fetchCollaborators();
+
+      const loaded = await sync.catch(() => null);
+      if (!isMounted) return;
+      if (!loaded) {
+        setSaveStatus("Error: reload to edit");
+        return;
+      }
+      const [{ LiveDocument }, { default: Editor }] = loaded;
       opened = new LiveDocument(supabase, id, {
         canEdit,
         person: activeUser && {
@@ -105,24 +134,13 @@ export default function EditorPage({
         onSaveStatus: setSaveStatus,
         onPeople: setActiveUsers,
       });
-      const { text } = opened;
-      text.observe(() => setContent(text.toString()));
       const isOpen = await opened.open(data.document_updates, data.content);
       if (!isMounted) return;
       if (!isOpen) {
         router.push("/dashboard");
         return;
       }
-
-      setTitle(data.title);
-      savedTitleRef.current = data.title;
-      setIsPublic(data.is_public);
-      setPublicAccessLevel(data.public_access_level);
-      setIsEditable(canEdit);
-      setIsOwner(isMine);
-      setCurrentUserEmail(activeUser?.email ?? "");
-      setLive(opened);
-      if (isMine) fetchCollaborators();
+      setEditor({ live: opened, Editor });
     }
 
     initEditor();
@@ -216,7 +234,7 @@ export default function EditorPage({
     setSaveStatus(saveMessage(data, error));
   }
 
-  if (!live) {
+  if (initialText === null) {
     return (
       <div className="h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950">
         <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
@@ -303,18 +321,22 @@ export default function EditorPage({
               View Only
             </div>
           )}
-          <MarkdownEditor live={live} isEditable={isEditable} />
+          {editor ? (
+            <editor.Editor live={editor.live} isEditable={isEditable} />
+          ) : (
+            <pre
+              aria-label="Markdown"
+              className="markdown-font h-full overflow-y-auto p-8 whitespace-break-spaces wrap-anywhere [word-break:break-word]"
+            >
+              {initialText}
+            </pre>
+          )}
         </div>
 
         {/* Live Preview Pane (Right) */}
         <div className="w-1/2 h-full overflow-y-auto px-8 py-8 bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-800">
           <div className="prose prose-slate dark:prose-invert max-w-3xl mx-auto prose-pre:bg-gray-900 dark:prose-pre:bg-black w-full">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
-            >
-              {content || "*Start typing to see the auto-updating preview...*"}
-            </ReactMarkdown>
+            <Preview text={live?.text ?? null} initialText={initialText} />
           </div>
         </div>
       </div>

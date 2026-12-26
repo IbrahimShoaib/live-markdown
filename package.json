@@ -26,6 +26,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@tailwindcss/postcss": "^4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -38,6 +39,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.5.3",
     "jsdom": "^29.1.1",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^8.4.6",

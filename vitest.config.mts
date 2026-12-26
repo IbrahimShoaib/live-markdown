@@ -8,8 +8,24 @@ export default defineConfig({
   // Tests don't check styling, so skip the Tailwind PostCSS setup.
   css: { postcss: { plugins: [] } },
   test: {
-    environment: "jsdom",
-    include: ["tests/**/*.test.{ts,tsx}"],
-    setupFiles: ["tests/setup.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "app",
+          environment: "jsdom",
+          include: ["tests/*.test.{ts,tsx}"],
+          setupFiles: ["tests/setup.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "db",
+          environment: "node",
+          include: ["tests/db/*.test.ts"],
+        },
+      },
+    ],
   },
 });

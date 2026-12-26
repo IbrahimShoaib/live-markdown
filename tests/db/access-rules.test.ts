@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createDatabase, docs, people, runAs, type Person } from "./database";
 
 // Runs the real migrations on an in-memory Postgres. A write blocked by access
-// rules either changes no rows or fails with "row-level security".
+// rules either changes no rows or fails with "row-level security". Without any
+// permission on the table or column, it fails with "permission denied".
 
 let db: PGlite;
 beforeAll(async () => {
@@ -52,16 +53,21 @@ describe("reading documents", () => {
 });
 
 describe("changing documents", () => {
-  const edit = async (person: Person, id: string) =>
-    (
-      await runAs(
-        db,
-        person,
-        "update documents set content = 'new' where id = $1 returning id",
-        [id],
-        { link: id },
-      )
-    ).length === 1;
+  // Saving text has its own tests, in document-updates.test.ts
+  const edit = (person: Person, id: string) =>
+    runAs(
+      db,
+      person,
+      "update documents set title = 'new' where id = $1 returning id",
+      [id],
+      { link: id },
+    ).then(
+      (rows) => rows.length === 1,
+      (error: Error) => {
+        expect(error.message).toMatch(/permission denied/);
+        return false;
+      },
+    );
 
   test.each<[Person, boolean]>([
     ["owner", true],
@@ -88,7 +94,7 @@ describe("changing documents", () => {
         people.editor,
         docs.private,
       ]),
-    ).rejects.toThrow(/owner of a document cannot be changed/);
+    ).rejects.toThrow(/permission denied/);
   });
 
   test("only the owner can change how a document is shared", async () => {

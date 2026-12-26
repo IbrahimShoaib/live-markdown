@@ -203,21 +203,52 @@ describe("who can read", () => {
   );
 });
 
-test("the version of the app that is live today keeps working", async () => {
-  expect(
-    await runAs(
-      db,
-      "editor",
-      "update documents set content = 'typed', updated_at = now() where id = $1 returning id",
+describe("saving the old way, by replacing the whole text", () => {
+  const replaceText = (database: PGlite, person: Person) =>
+    runAs(
+      database,
+      person,
+      "update documents set content = 'old tab', updated_at = now() where id = $1 returning id",
       [docs.private],
-    ),
-  ).toHaveLength(1);
-  expect(
-    await runAs(
-      db,
-      "stranger",
-      "insert into documents (owner_id, title) values ($1, 'New') returning id",
-      [people.stranger],
-    ),
-  ).toHaveLength(1);
+    );
+
+  test("works until the second file is run, so the old app can be replaced", async () => {
+    const before = await createDatabase(
+      "20261226120000_add_document_updates.sql",
+    );
+    expect(await replaceText(before, "editor")).toHaveLength(1);
+    await before.close();
+  });
+
+  test("is refused after that, so an old tab can't undo newer edits", async () => {
+    for (const person of ["owner", "editor"] as const) {
+      await expect(replaceText(db, person)).rejects.toThrow(
+        /permission denied/,
+      );
+    }
+  });
+
+  test("titles and sharing can still be changed", async () => {
+    const change =
+      "update documents set title = 'New', updated_at = now(), is_public = true, public_access_level = 'viewer' where id = $1 returning title";
+    expect(await runAs(db, "owner", change, [docs.private])).toEqual([
+      { title: "New" },
+    ]);
+    const rename =
+      "update documents set title = 'New', updated_at = now() where id = $1 returning title";
+    expect(await runAs(db, "editor", rename, [docs.private])).toEqual([
+      { title: "New" },
+    ]);
+  });
+
+  test("documents can still be created", async () => {
+    expect(
+      await runAs(
+        db,
+        "stranger",
+        "insert into documents (owner_id, title) values ($1, 'New') returning id",
+        [people.stranger],
+      ),
+    ).toHaveLength(1);
+  });
 });

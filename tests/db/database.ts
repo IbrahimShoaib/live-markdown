@@ -57,11 +57,15 @@ export const docs = {
   publicEdit: "10000000-0000-4000-8000-000000000003",
 };
 
-/** An in-memory Postgres with every migration applied, plus sample data. */
-export async function createDatabase() {
+/**
+ * An in-memory Postgres with every migration applied, plus sample data. Pass a
+ * file name to stop after that migration.
+ */
+export async function createDatabase(last = "~") {
   const db = new PGlite();
   await db.exec(SUPABASE);
   for (const file of readdirSync(MIGRATIONS).sort()) {
+    if (file > last) break;
     await db.exec(readFileSync(path.join(MIGRATIONS, file), "utf8"));
   }
   await resetData(db);

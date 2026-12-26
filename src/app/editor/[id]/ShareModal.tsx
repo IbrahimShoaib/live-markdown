@@ -151,39 +151,43 @@ export default function ShareModal({
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-900 rounded-xl max-w-md w-full shadow-lg border border-gray-200 dark:border-gray-800 overflow-hidden flex flex-col">
+    <div className="fixed inset-0 bg-black/50 z-50 h-[var(--visible-height,100dvh)] flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-gray-900 rounded-xl max-w-md w-full max-h-full shadow-lg border border-gray-200 dark:border-gray-800 overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+        <div className="px-6 max-md:px-4 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Share Document
           </h2>
           <button
             onClick={onClose}
-            className="p-1 text-gray-400 hover:text-gray-900 dark:hover:text-white rounded-md transition-colors"
+            title="Close"
+            className="p-1 pointer-coarse:p-2.5 pointer-coarse:-mr-2.5 text-gray-400 hover:text-gray-900 dark:hover:text-white rounded-md transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="p-6 max-md:p-4 space-y-6 overflow-y-auto">
           {/* Invite Section */}
           <section>
             <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-3">
               Invite Collaborators
             </h3>
-            <form onSubmit={handleInvite} className="flex gap-2">
+            <form
+              onSubmit={handleInvite}
+              className="flex max-md:flex-wrap gap-2"
+            >
               <input
                 type="email"
                 placeholder="Email address..."
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="flex-1 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white dark:text-white"
+                className="flex-1 max-md:basis-full min-w-0 px-3 py-2 pointer-coarse:text-base border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white dark:text-white"
               />
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as "editor" | "viewer")}
-                className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent dark:text-white outline-none"
+                className="max-md:flex-1 px-3 py-2 pointer-coarse:text-base border border-gray-200 dark:border-gray-700 rounded-lg text-sm bg-transparent dark:text-white outline-none"
               >
                 <option value="editor">Editor</option>
                 <option value="viewer">Viewer</option>
@@ -191,7 +195,7 @@ export default function ShareModal({
               <button
                 type="submit"
                 disabled={isLoading || !email}
-                className="flex items-center justify-center gap-2 px-4 py-2 bg-black text-white dark:bg-white dark:text-black rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity min-w-[80px]"
+                className="flex items-center justify-center gap-2 px-4 py-2 pointer-coarse:min-h-10 bg-black text-white dark:bg-white dark:text-black rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity min-w-[80px]"
               >
                 {isLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -245,7 +249,8 @@ export default function ShareModal({
                       </span>
                       <button
                         onClick={() => handleRemove(c.id)}
-                        className="text-gray-400 hover:text-red-500 transition-colors p-1"
+                        title={`Remove ${c.profiles.email}`}
+                        className="text-gray-400 hover:text-red-500 transition-colors p-1 pointer-coarse:p-3"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -269,7 +274,7 @@ export default function ShareModal({
               </h3>
               <button
                 onClick={() => handlePublicToggle(!isPublic)}
-                className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-500 dark:hover:text-blue-400"
+                className="pointer-coarse:min-h-10 text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-500 dark:hover:text-blue-400"
               >
                 {isPublic ? "Disable link" : "Enable link"}
               </button>
@@ -292,7 +297,7 @@ export default function ShareModal({
                           e.target.value as "editor" | "viewer",
                         )
                       }
-                      className="text-xs text-gray-500 bg-transparent outline-none w-fit cursor-pointer hover:text-gray-700 dark:hover:text-gray-300 -ml-1 mt-0.5"
+                      className="text-xs pointer-coarse:text-base text-gray-500 bg-transparent outline-none w-fit cursor-pointer hover:text-gray-700 dark:hover:text-gray-300 -ml-1 mt-0.5"
                     >
                       <option value="viewer">can view</option>
                       <option value="editor">can edit</option>
@@ -302,7 +307,7 @@ export default function ShareModal({
 
                 <button
                   onClick={handleCopyLink}
-                  className="w-full flex items-center justify-center gap-2 py-2 mt-2 px-4 rounded-lg bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors text-sm"
+                  className="w-full flex items-center justify-center gap-2 py-2 pointer-coarse:min-h-11 mt-2 px-4 rounded-lg bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors text-sm"
                 >
                   <LinkIcon className="w-4 h-4" />
                   {copySuccess ? "Link copied!" : "Copy link"}

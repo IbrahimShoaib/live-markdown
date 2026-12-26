@@ -97,10 +97,12 @@ function answer(request, url, body) {
   if (url.pathname === "/rest/v1/documents") {
     const id = url.searchParams.get("id")?.replace("eq.", "");
     if (!id) {
-      return [...documents.values()].map(({ id, title, updated_at }) => ({
-        id,
-        title,
-        updated_at,
+      return [...documents.values()].map((document) => ({
+        id: document.id,
+        title: document.title,
+        updated_at: document.updated_at,
+        owner_id: document.owner_id,
+        document_collaborators: [],
       }));
     }
     if (request.method === "PATCH") {

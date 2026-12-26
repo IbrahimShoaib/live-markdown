@@ -28,7 +28,7 @@ const layout = EditorView.theme({
   "&": { height: "100%" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit" },
-  ".cm-content": { padding: "32px" },
+  ".cm-content": { padding: "var(--pane-padding)" },
   ".cm-line": { padding: "0" },
   // Always show whose cursor it is, not only when pointing at it (MDL-15)
   ".cm-ySelectionInfo": {
@@ -78,7 +78,26 @@ export default function MarkdownEditor({
     const updateColors = () =>
       view.dispatch({ effects: theme.reconfigure(colors(darkMode.matches)) });
     darkMode.addEventListener("change", updateColors);
+
+    // The on-screen keyboard can cover the place that was just tapped
+    const visibleScreen = window.visualViewport;
+    const isTouch = window.matchMedia("(pointer: coarse)");
+    let height = visibleScreen?.height ?? 0;
+    const keepCursorVisible = () => {
+      // Zooming in with two fingers also changes the height
+      if (!visibleScreen || visibleScreen.scale > 1.01) return;
+      const isShorter = visibleScreen.height < height;
+      height = visibleScreen.height;
+      if (isShorter && isTouch.matches && view.hasFocus) {
+        const { main } = view.state.selection;
+        view.dispatch({
+          effects: EditorView.scrollIntoView(main.head, { yMargin: 24 }),
+        });
+      }
+    };
+    visibleScreen?.addEventListener("resize", keepCursorVisible);
     return () => {
+      visibleScreen?.removeEventListener("resize", keepCursorVisible);
       darkMode.removeEventListener("change", updateColors);
       view.destroy();
     };

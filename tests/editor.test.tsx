@@ -69,6 +69,25 @@ describe("opening", () => {
   });
 });
 
+describe("small screens show one pane at a time", () => {
+  const isPressed = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed");
+
+  test("editors start with writing, and can switch", async () => {
+    await openEditor();
+    expect([isPressed("Write"), isPressed("Preview")]).toEqual(["true", "false"]);
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect([isPressed("Write"), isPressed("Preview")]).toEqual(["false", "true"]);
+  });
+
+  test("people who can only view start with the preview", async () => {
+    backend.user = null;
+    backend.tables.documents[0].is_public = true;
+    await openEditor();
+    expect(isPressed("Preview")).toBe("true");
+  });
+});
+
 describe("work is not lost", () => {
   test("typing without a pause still saves", async () => {
     await openEditor();

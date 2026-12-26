@@ -9,6 +9,7 @@ import type { ActiveUser, LiveDocument } from "./liveDocument";
 import type MarkdownEditor from "./MarkdownEditor";
 import ShareModal, { type Collaborator } from "./ShareModal";
 import { LINK_HEADER, PAGE_SIZE } from "./storedDocument";
+import { useVisibleHeight } from "./useVisibleHeight";
 
 // Most of this page's code isn't needed to show the text, so it loads while the
 // document is being requested.
@@ -39,6 +40,8 @@ export default function EditorPage({
   const [initialText, setInitialText] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<string>("");
   const [activeUsers, setActiveUsers] = useState<ActiveUser[]>([]);
+  /** Small screens show one pane at a time. */
+  const [pane, setPane] = useState<"write" | "preview">("write");
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isPublic, setIsPublic] = useState(false);
   const [publicAccessLevel, setPublicAccessLevel] = useState<
@@ -56,6 +59,7 @@ export default function EditorPage({
   const live = editor?.live ?? null;
 
   const savedTitleRef = useRef("");
+  useVisibleHeight();
 
   useEffect(() => {
     let isMounted = true;
@@ -114,6 +118,7 @@ export default function EditorPage({
       setIsPublic(data.is_public);
       setPublicAccessLevel(data.public_access_level);
       setIsEditable(canEdit);
+      if (!canEdit) setPane("preview");
       setIsOwner(isMine);
       setCurrentUserEmail(activeUser?.email ?? "");
       if (isMine) fetchCollaborators();
@@ -243,13 +248,13 @@ export default function EditorPage({
   }
 
   return (
-    <div className="h-screen flex flex-col bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100 overflow-hidden">
+    <div className="h-[var(--visible-height,100dvh)] flex flex-col bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100 overflow-hidden">
       {/* Header */}
-      <header className="h-14 border-b border-gray-200 dark:border-gray-800 px-4 flex items-center justify-between shrink-0 bg-white dark:bg-gray-900">
-        <div className="flex items-center gap-4 flex-1">
+      <header className="md:h-14 border-b border-gray-200 dark:border-gray-800 px-4 max-md:px-2 flex max-md:flex-wrap items-center gap-x-4 max-md:gap-x-2 shrink-0 bg-white dark:bg-gray-900">
+        <div className="flex items-center gap-4 max-md:gap-1 max-md:h-14 flex-1 min-w-0">
           <button
             onClick={() => router.push("/dashboard")}
-            className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors"
+            className="p-1.5 max-md:p-3 text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors"
             title="Back to Dashboard"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -271,27 +276,28 @@ export default function EditorPage({
           />
         </div>
 
-        <div className="flex items-center gap-4">
-          <span
-            className={`text-sm font-medium min-w-[70px] text-right transition-colors ${
-              saveStatus === "Saving..."
-                ? "text-gray-400 dark:text-gray-500"
-                : saveStatus === "Saved ✓"
-                  ? "text-green-600 dark:text-green-500"
-                  : saveStatus.includes("Error")
-                    ? "text-red-500"
-                    : "text-transparent"
-            }`}
-          >
-            {saveStatus}
-          </span>
+        {/* On small screens, a second row holds the pane buttons and this */}
+        <span
+          className={`text-sm font-medium min-w-[70px] text-right transition-colors max-md:order-1 max-md:ml-auto max-md:pr-2 ${
+            saveStatus === "Saving..."
+              ? "text-gray-400 dark:text-gray-500"
+              : saveStatus === "Saved ✓"
+                ? "text-green-600 dark:text-green-500"
+                : saveStatus.includes("Error")
+                  ? "text-red-500"
+                  : "text-transparent"
+          }`}
+        >
+          {saveStatus}
+        </span>
+        <div className="flex items-center gap-4 max-md:gap-2">
           {/* Real-time Collaboration Avatar/Presence (MDL-14) */}
           <div className="flex items-center -space-x-2">
             {activeUsers.map((u) => (
               <div
                 key={u.user_id}
                 title={u.email}
-                className="w-8 h-8 rounded-full border-2 border-white dark:border-gray-900 flex items-center justify-center text-xs font-semibold text-white shadow-sm"
+                className="w-8 h-8 rounded-full border-2 border-white dark:border-gray-900 max-md:nth-[n+4]:hidden flex items-center justify-center text-xs font-semibold text-white shadow-sm"
                 style={{ backgroundColor: u.color || "#000" }}
               >
                 {u.email.charAt(0).toUpperCase()}
@@ -302,20 +308,36 @@ export default function EditorPage({
           {isOwner && (
             <button
               onClick={() => setIsShareModalOpen(true)}
-              className="ml-2 flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+              className="md:ml-2 flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 max-md:p-3 rounded-lg text-sm font-medium transition-colors"
               title="Share Document"
             >
               <Share2 className="w-4 h-4" />
-              Share
+              <span className="max-md:sr-only">Share</span>
             </button>
           )}
         </div>
+        <div className="md:hidden basis-full" />
+        <div className="md:hidden flex gap-1 pb-1">
+          {(["write", "preview"] as const).map((name) => (
+            <button
+              key={name}
+              onClick={() => setPane(name)}
+              aria-pressed={pane === name}
+              className="h-10 px-4 rounded-lg text-sm font-medium text-gray-500 dark:text-gray-400 aria-pressed:bg-gray-100 aria-pressed:text-gray-900 dark:aria-pressed:bg-gray-800 dark:aria-pressed:text-white transition-colors"
+            >
+              {name === "write" ? "Write" : "Preview"}
+            </button>
+          ))}
+        </div>
       </header>
 
-      {/* Split Pane Interface */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* Two panes side by side, or on top of each other on small screens. The
+          covered one keeps its size, so it also keeps its place. */}
+      <div className="flex-1 flex overflow-hidden relative">
         {/* Editor Pane (Left) */}
-        <div className="w-1/2 h-full border-r border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 relative">
+        <div
+          className={`md:w-1/2 h-full md:border-r border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 relative max-md:absolute max-md:inset-0 ${pane === "write" ? "" : "max-md:invisible"}`}
+        >
           {!isEditable && (
             <div className="absolute top-4 right-4 z-10 bg-black/80 text-white text-xs px-2 py-1 rounded">
               View Only
@@ -326,7 +348,7 @@ export default function EditorPage({
           ) : (
             <pre
               aria-label="Markdown"
-              className="markdown-font h-full overflow-y-auto p-8 whitespace-break-spaces wrap-anywhere [word-break:break-word]"
+              className="markdown-font h-full overflow-y-auto p-(--pane-padding) whitespace-break-spaces wrap-anywhere [word-break:break-word]"
             >
               {initialText}
             </pre>
@@ -334,8 +356,10 @@ export default function EditorPage({
         </div>
 
         {/* Live Preview Pane (Right) */}
-        <div className="w-1/2 h-full overflow-y-auto px-8 py-8 bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-800">
-          <div className="prose prose-slate dark:prose-invert max-w-3xl mx-auto prose-pre:bg-gray-900 dark:prose-pre:bg-black w-full">
+        <div
+          className={`md:w-1/2 h-full overflow-y-auto p-(--pane-padding) bg-white dark:bg-gray-900 md:border-l border-gray-200 dark:border-gray-800 max-md:absolute max-md:inset-0 ${pane === "preview" ? "" : "max-md:invisible"}`}
+        >
+          <div className="wrap-anywhere prose prose-slate dark:prose-invert max-w-3xl mx-auto prose-pre:bg-gray-900 dark:prose-pre:bg-black w-full">
             <Preview text={live?.text ?? null} initialText={initialText} />
           </div>
         </div>

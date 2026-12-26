@@ -46,7 +46,7 @@
 ## Checks
 
 - `npm test` runs the app tests, and checks the access rules by running `supabase/migrations` on an in-memory Postgres.
-- `npm run measure` builds the app and times it in Chrome: loading, typing, live edits, and two people typing at once. It uses a fake backend, so it never touches real data. It needs Google Chrome and takes about a minute. Add `-- typing` (or `load`, `live`, `together`) to run one part.
+- `npm run measure` builds the app and checks it in Chrome: loading, typing, live edits, two people typing at once, and problems on phone screens. It uses a fake backend, so it never touches real data. It needs Google Chrome and takes about a minute. Add `-- typing` (or `load`, `live`, `together`, `phone`) to run one part.
 
 ## Future features
 

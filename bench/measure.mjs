@@ -278,7 +278,94 @@ async function together() {
   }));
 }
 
-const parts = { load, typing, live, together };
+/** Taps low on the page. The keyboard then takes the bottom of the screen. */
+async function isCursorCovered(page) {
+  const { width, height } = page.viewportSize();
+  await page.touchscreen.tap(100, height - 30);
+  await pause(300);
+  const heightLeft = Math.round(height * 0.6);
+  await page.setViewportSize({ width, height: heightLeft });
+  await pause(500);
+  const cursorBottom = await page.evaluate(() => {
+    const { focusNode } = getSelection();
+    const element = focusNode.closest ? focusNode : focusNode.parentElement;
+    return element.closest(".cm-line").getBoundingClientRect().bottom;
+  });
+  await page.setViewportSize({ width, height });
+  return cursorBottom > heightLeft;
+}
+
+/** Things that make a page hard to use on a phone. Everything should be 0. */
+async function phone() {
+  const id = addDocument(4000);
+  const rows = [];
+  for (const [width, height] of [
+    [390, 844],
+    [320, 568],
+  ]) {
+    const { context, page } = await openBrowser(people[0], {
+      ...PHONE,
+      viewport: { width, height },
+    });
+    const check = async (name) => {
+      await pause(300);
+      const problems = await page.evaluate(() => {
+        const isShown = (element) =>
+          element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const all = (selector) => [...document.querySelectorAll(selector)];
+        const buttons = all("button");
+        const fields = all("input:not([type=checkbox]), select, .cm-content");
+        const box = (element) => element.getBoundingClientRect();
+        const isCutOff = (element) =>
+          box(element).left < 0 ||
+          box(element).right > innerWidth ||
+          // Code and tables can be scrolled sideways, other text can't
+          (element.matches(".prose > :is(p, h1, h2)") &&
+            element.scrollWidth > element.clientWidth);
+        return {
+          "invisible buttons": buttons.filter(
+            (button) => !isShown(button) || !isShown(button.parentElement),
+          ).length,
+          "cut off": [...buttons, ...fields, ...all(".prose > *")].filter(
+            (element) => isShown(element) && isCutOff(element),
+          ).length,
+          // Smaller ones are easy to miss with a finger
+          "buttons under 40 px": buttons.filter(
+            (button) =>
+              isShown(button) &&
+              Math.min(box(button).width, box(button).height) < 40,
+          ).length,
+          // iPhones zoom in on these when they are tapped
+          "fields under 16 px": fields.filter(
+            (field) =>
+              isShown(field) && parseFloat(getComputedStyle(field).fontSize) < 16,
+          ).length,
+          "sideways scroll (px)":
+            document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      rows.push({ screen: `${width} px`, page: name, ...problems });
+    };
+    await page.goto(`${APP}/dashboard`);
+    await page.waitForSelector("h3");
+    await check("dashboard");
+    await page.goto(`${APP}/editor/${id}`);
+    await page.waitForSelector(".cm-line");
+    await check("editor, write");
+    rows.at(-1)["cursor behind keyboard"] = await isCursorCovered(page);
+    const preview = page.getByRole("button", { name: "Preview" });
+    if (await preview.count()) {
+      await preview.click();
+      await check("editor, preview");
+    }
+    await page.getByTitle("Share Document").click();
+    await check("share");
+    await context.close();
+  }
+  return rows;
+}
+
+const parts = { load, typing, live, together, phone };
 const chosen = process.argv.slice(2);
 const unknown = chosen.filter((name) => !parts[name]);
 if (unknown.length) {

@@ -19,6 +19,8 @@ export const people = ["a", "b"].map((letter) => ({
 }));
 
 const documents = new Map();
+let updates = [];
+let nextUpdateId = 1;
 
 /** Creates a document that anyone can edit. `content` can also be a size. */
 export function addDocument(content) {
@@ -59,6 +61,33 @@ export function sessionCookie(person) {
   };
 }
 
+const updatesOf = (id) => updates.filter((row) => row.document_id === id);
+
+/** The database functions that store text. See supabase/migrations. */
+function callFunction(name, args) {
+  const id = args.doc_id;
+  const add = (data) => {
+    const row = { id: nextUpdateId++, document_id: id, data };
+    updates.push(row);
+    return row.id;
+  };
+  if (name === "start_document") {
+    if (updatesOf(id).length) return false;
+    add(args.update_data);
+    return true;
+  }
+  if (name === "save_document") {
+    documents.get(id).content = args.full_text;
+    return add(args.update_data);
+  }
+  if (name === "merge_document_updates") {
+    updates = updates.filter((row) => !args.update_ids.includes(row.id));
+    add(args.merged_data);
+    return true;
+  }
+  return null;
+}
+
 function answer(request, url, body) {
   if (url.pathname === "/auth/v1/user") {
     const token = request.headers.authorization.split(".")[1];
@@ -77,7 +106,20 @@ function answer(request, url, body) {
     if (request.method === "PATCH") {
       Object.assign(documents.get(id), JSON.parse(body));
     }
-    return [documents.get(id)];
+    const embedded = {
+      document_updates: updatesOf(id),
+      document_collaborators: [],
+    };
+    return [{ ...documents.get(id), ...embedded }];
+  }
+  if (url.pathname === "/rest/v1/document_updates") {
+    const filter = (name) => url.searchParams.get(name).split(".")[1];
+    return updatesOf(filter("document_id")).filter(
+      (row) => row.id > Number(filter("id")),
+    );
+  }
+  if (url.pathname.startsWith("/rest/v1/rpc/")) {
+    return callFunction(url.pathname.split("/").at(-1), JSON.parse(body));
   }
   return [];
 }

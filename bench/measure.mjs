@@ -35,6 +35,12 @@ let browser;
 
 async function openBrowser(person, screen = DESKTOP) {
   const context = await browser.newContext(screen);
+  // The editor only draws the lines on screen, so ask it for the text. This is
+  // how CodeMirror's own EditorView.findFromDOM works.
+  await context.addInitScript(() => {
+    window.getEditor = () =>
+      document.querySelector(".cm-content")?.cmTile?.root?.view;
+  });
   await context.routeWebSocket(/\/realtime\/v1\//, connectLive);
   await context.addCookies([sessionCookie(person)]);
   return { context, page: await context.newPage() };
@@ -43,7 +49,7 @@ async function openBrowser(person, screen = DESKTOP) {
 async function openDocument(person, id) {
   const { context, page } = await openBrowser(person);
   await page.goto(`${APP}/editor/${id}`);
-  await page.waitForFunction(() => document.querySelector("textarea")?.value);
+  await page.waitForFunction(() => window.getEditor()?.state.doc.length);
   // Give the live channel time to connect
   await pause(700);
   return { context, page };
@@ -52,11 +58,11 @@ async function openDocument(person, id) {
 /** Puts the cursor at a position, or at the first empty line after halfway. */
 const placeCursor = (page, position) =>
   page.evaluate((wanted) => {
-    const editor = document.querySelector("textarea");
-    const at =
-      wanted ?? editor.value.indexOf("\n\n", editor.value.length / 2);
+    const editor = window.getEditor();
+    const text = editor.state.doc.toString();
+    const at = wanted ?? text.indexOf("\n\n", text.length / 2);
+    editor.dispatch({ selection: { anchor: at }, scrollIntoView: true });
     editor.focus();
-    editor.setSelectionRange(at, at);
   }, position);
 
 async function slowDown(context, page, { cpu, network }) {
@@ -78,8 +84,8 @@ async function load() {
   delay.database = DATABASE_DELAY;
   const pages = {
     dashboard: ["/dashboard", "h3"],
-    "editor, 10 KB": [`/editor/${addDocument(10_000)}`, "textarea"],
-    "editor, 100 KB": [`/editor/${addDocument(100_000)}`, "textarea"],
+    "editor, 10 KB": [`/editor/${addDocument(10_000)}`, ".cm-line"],
+    "editor, 100 KB": [`/editor/${addDocument(100_000)}`, ".cm-line"],
   };
   const rows = [];
   // Phone runs are slow, and vary very little
@@ -194,7 +200,7 @@ async function live() {
     });
     await reader.page.evaluate(() => {
       window.seenAt = [];
-      const length = () => document.querySelector("textarea").value.length;
+      const length = () => window.getEditor().state.doc.length;
       let last = length();
       const check = () => {
         if (length() !== last) {
@@ -243,7 +249,7 @@ async function together() {
   await pause(1500);
   const texts = await Promise.all(
     [first, second].map(({ page }) =>
-      page.evaluate(() => document.querySelector("textarea").value),
+      page.evaluate(() => window.getEditor().state.doc.toString()),
     ),
   );
   delay.live = 0;

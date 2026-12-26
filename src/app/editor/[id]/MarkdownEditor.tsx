@@ -16,7 +16,7 @@ import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import type { LiveDocument } from "./liveDocument";
 
 // @codemirror/lang-markdown would also bring in HTML, CSS and JavaScript, which
-// nearly doubles the size of the editor.
+// makes the editor about 60% bigger to download.
 const markdown = new Language(
   defineLanguageFacet(),
   parser.configure(GFM),

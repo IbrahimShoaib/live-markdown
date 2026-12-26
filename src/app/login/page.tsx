@@ -61,7 +61,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950 p-4">
+    <div className="min-h-dvh flex items-center justify-center bg-gray-50 dark:bg-gray-950 p-4">
       <div className="w-full max-w-sm bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-8 space-y-6">
         <div className="text-center space-y-2">
           <h1 className="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
@@ -112,7 +112,7 @@ export default function LoginPage() {
             <button
               onClick={(e) => handleEmailAuth(false, e)}
               disabled={isLoading}
-              className="w-full flex items-center justify-center py-2 px-4 rounded-lg bg-black text-white dark:bg-white dark:text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="w-full flex items-center justify-center py-2 pointer-coarse:min-h-11 px-4 rounded-lg bg-black text-white dark:bg-white dark:text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               {isLoading ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
@@ -123,7 +123,7 @@ export default function LoginPage() {
             <button
               onClick={(e) => handleEmailAuth(true, e)}
               disabled={isLoading}
-              className="w-full flex items-center justify-center py-2 px-4 rounded-lg bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+              className="w-full flex items-center justify-center py-2 pointer-coarse:min-h-11 px-4 rounded-lg bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
             >
               Sign Up
             </button>

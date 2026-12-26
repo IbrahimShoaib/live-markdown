@@ -26,6 +26,9 @@ const PHONE = {
   hasTouch: true,
 };
 
+/** The writing pane, before or after the editor has loaded. */
+const TEXT = 'pre[aria-label="Markdown"], .cm-line';
+
 const round = (value) => Math.round(value * 10) / 10;
 const sorted = (values) => [...values].sort((a, b) => a - b);
 const median = (values) => sorted(values)[Math.floor(values.length / 2)];
@@ -35,6 +38,7 @@ let browser;
 
 async function openBrowser(person, screen = DESKTOP) {
   const context = await browser.newContext(screen);
+  context.setDefaultTimeout(10_000);
   // The editor only draws the lines on screen, so ask it for the text. This is
   // how CodeMirror's own EditorView.findFromDOM works.
   await context.addInitScript(() => {
@@ -79,13 +83,16 @@ async function slowDown(context, page, { cpu, network }) {
   }
 }
 
-/** Time until a page shows its content, and how much JavaScript it needed. */
+/**
+ * Time until a page shows its content, and until a document can be edited.
+ * Also how much JavaScript that took in total.
+ */
 async function load() {
   delay.database = DATABASE_DELAY;
   const pages = {
-    dashboard: ["/dashboard", "h3"],
-    "editor, 10 KB": [`/editor/${addDocument(10_000)}`, ".cm-line"],
-    "editor, 100 KB": [`/editor/${addDocument(100_000)}`, ".cm-line"],
+    dashboard: ["/dashboard", "h3", "h3"],
+    "editor, 10 KB": [`/editor/${addDocument(10_000)}`, TEXT, ".cm-line"],
+    "editor, 100 KB": [`/editor/${addDocument(100_000)}`, TEXT, ".cm-line"],
   };
   const rows = [];
   // Phone runs are slow, and vary very little
@@ -93,8 +100,8 @@ async function load() {
     ["desktop", 3],
     ["slow phone", 1],
   ]) {
-    for (const [name, [path, selector]] of Object.entries(pages)) {
-      const times = [];
+    for (const [name, [path, shown, ready]] of Object.entries(pages)) {
+      const times = { shown: [], ready: [] };
       let script = 0;
       for (let run = 0; run < runs; run++) {
         const phone = device === "slow phone";
@@ -104,15 +111,21 @@ async function load() {
         );
         if (phone) await slowDown(context, page, { cpu: 4, network: true });
         await page.addInitScript((wanted) => {
+          window.times = {};
           const timer = setInterval(() => {
-            if (!document.querySelector(wanted)) return;
-            clearInterval(timer);
-            window.shownAt = performance.now();
+            for (const [name, selector] of Object.entries(wanted)) {
+              if (document.querySelector(selector)) {
+                window.times[name] ??= performance.now();
+              }
+            }
+            if (window.times.ready) clearInterval(timer);
           }, 5);
-        }, selector);
+        }, { shown, ready });
         await page.goto(APP + path, { waitUntil: "commit" });
-        await page.waitForFunction(() => window.shownAt);
-        times.push(await page.evaluate(() => window.shownAt));
+        await page.waitForFunction(() => window.times?.ready);
+        const measured = await page.evaluate(() => window.times);
+        times.shown.push(measured.shown);
+        times.ready.push(measured.ready);
         script = await page.evaluate(() =>
           performance
             .getEntriesByType("resource")
@@ -124,7 +137,8 @@ async function load() {
       rows.push({
         device,
         page: name,
-        "shown after (ms)": Math.round(median(times)),
+        "shown after (ms)": Math.round(median(times.shown)),
+        "ready after (ms)": Math.round(median(times.ready)),
         "JavaScript (KB)": Math.round(script / 1024),
       });
     }

@@ -6,9 +6,9 @@ import {
   removeAwarenessStates,
 } from "y-protocols/awareness";
 import * as Y from "yjs";
+import { LINK_HEADER, PAGE_SIZE, type StoredUpdate } from "./storedDocument";
 
 export type ActiveUser = { user_id: string; email: string; color?: string };
-export type StoredUpdate = { id: number; data: string };
 
 type Options = {
   canEdit: boolean;
@@ -29,12 +29,6 @@ type Message = {
   /** The sender saved something too big to send. */
   saved?: boolean;
 };
-
-// Other people's public documents stay hidden unless a request names the one it
-// wants, so that nobody can list them all. See supabase/migrations.
-export const LINK_HEADER = "x-document-id";
-/** Rows to ask for at once. Supabase returns at most 1000. */
-export const PAGE_SIZE = 500;
 
 const SAVE_AFTER_PAUSE = 3000;
 const SAVE_AT_LEAST_EVERY = 5000;

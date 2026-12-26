@@ -26,6 +26,11 @@ test("my documents are listed", async () => {
   expect(screen.queryByText("Doc")).not.toBeNull();
 });
 
+test("the list needs only one request", async () => {
+  await openDashboard();
+  expect(backend.requests).toEqual(["select documents"]);
+});
+
 test("a document I delete disappears", async () => {
   await openDashboard();
   await deleteDoc();
@@ -55,6 +60,12 @@ test("New Document sends me to login if my session has expired", async () => {
   await tick();
   expect(router.push).toHaveBeenCalledWith("/login");
   expect(button.disabled).toBe(false);
+});
+
+test("a signed-out visitor is sent to login", async () => {
+  backend.user = null;
+  await openDashboard();
+  expect(router.push).toHaveBeenCalledWith("/login");
 });
 
 describe("access", () => {

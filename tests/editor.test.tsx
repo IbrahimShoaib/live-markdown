@@ -33,6 +33,42 @@ test("another person's edit appears", async () => {
   expect(editorText()).toBe("hello from peer");
 });
 
+describe("opening", () => {
+  test("the text shows before the editor and sync are ready", async () => {
+    // Converting an old document waits for the database
+    backend.writeDelay = 2000;
+    await openEditor();
+    expect(document.querySelector(".cm-editor")).toBeNull();
+    expect(screen.getByLabelText("Markdown").textContent).toBe("hello");
+    expect(titleInput().value).toBe("Doc");
+    await tick(3000);
+    expect(screen.getAllByLabelText("Markdown")).toHaveLength(1);
+    expect(editorText()).toBe("hello");
+    expect(canType()).toBe(true);
+  });
+
+  test("a document that was opened before needs only one request", async () => {
+    (await openEditor()).unmount();
+    await tick();
+    backend.tables.documents[0].owner_id = "stranger";
+    backend.tables.document_collaborators = [
+      { id: "c1", document_id: "d1", user_id: "me", role: "viewer" },
+    ];
+    backend.requests = [];
+    backend.readDelay = 1000;
+    await openEditor(1010);
+    expect(editorText()).toBe("hello");
+    expect(backend.requests[0]).toBe("select documents");
+  });
+
+  test("the preview follows what I type", async () => {
+    const view = await openEditor();
+    type("# Title");
+    await tick(500);
+    expect(view.container.querySelector("h1")?.textContent).toBe("Title");
+  });
+});
+
 describe("work is not lost", () => {
   test("typing without a pause still saves", async () => {
     await openEditor();

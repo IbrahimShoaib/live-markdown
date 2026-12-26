@@ -26,3 +26,11 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* The writing pane. Its text shows before the editor has loaded, and must not
+   move when the editor takes over. */
+.markdown-font {
+  font-family: "Fira Code", "JetBrains Mono", "SFMono-Regular", monospace;
+  font-size: 15px;
+  line-height: 1.625;
+}

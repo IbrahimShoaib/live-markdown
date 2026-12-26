@@ -10,6 +10,11 @@ const SUPABASE = `
   create role authenticated nologin;
   create role service_role nologin bypassrls;
   grant usage on schema public to anon, authenticated, service_role;
+  -- Many Supabase projects open up everything new unless a migration closes it
+  alter default privileges in schema public
+    grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public
+    grant execute on functions to anon, authenticated, service_role;
 
   create schema auth;
   grant usage on schema auth to anon, authenticated, service_role;
@@ -52,14 +57,21 @@ export const docs = {
   publicEdit: "10000000-0000-4000-8000-000000000003",
 };
 
-/** An in-memory Postgres with every migration applied, plus sample people. */
+/** An in-memory Postgres with every migration applied, plus sample data. */
 export async function createDatabase() {
   const db = new PGlite();
   await db.exec(SUPABASE);
   for (const file of readdirSync(MIGRATIONS).sort()) {
     await db.exec(readFileSync(path.join(MIGRATIONS, file), "utf8"));
   }
+  await resetData(db);
+  return db;
+}
 
+/** Puts the sample people and documents back as they were. */
+export async function resetData(db: PGlite) {
+  // Everything belongs to a person, so this empties every table
+  await db.exec("truncate auth.users cascade");
   for (const [name, id] of Object.entries(people)) {
     await db.query("insert into auth.users (id, email) values ($1, $2)", [
       id,
@@ -78,7 +90,6 @@ export async function createDatabase() {
      values ($1, $2, 'editor'), ($1, $3, 'viewer')`,
     [docs.private, people.editor, people.viewer],
   );
-  return db;
 }
 
 type Options = {
@@ -92,12 +103,29 @@ type Options = {
  * Runs one statement as a person using the app, then undoes it, so that every
  * test starts from the same data. Returns the rows.
  */
-export async function runAs<Row = Record<string, unknown>>(
+export const runAs = <Row = Record<string, unknown>>(
   db: PGlite,
   person: Person,
   sql: string,
   params: unknown[] = [],
-  { link, topic }: Options = {},
+  options: Options = {},
+) => run<Row>(db, person, sql, params, options, false);
+
+/** Like `runAs`, but keeps the changes. */
+export const saveAs = <Row = Record<string, unknown>>(
+  db: PGlite,
+  person: Person,
+  sql: string,
+  params: unknown[] = [],
+) => run<Row>(db, person, sql, params, {}, true);
+
+async function run<Row>(
+  db: PGlite,
+  person: Person,
+  sql: string,
+  params: unknown[],
+  { link, topic }: Options,
+  keep: boolean,
 ) {
   let rows: Row[] = [];
   await db.transaction(async (tx) => {
@@ -116,7 +144,7 @@ export async function runAs<Row = Record<string, unknown>>(
       `set local role ${person === "nobody" ? "anon" : "authenticated"}`,
     );
     rows = (await tx.query<Row>(sql, params)).rows;
-    await tx.rollback();
+    if (!keep) await tx.rollback();
   });
   return rows;
 }

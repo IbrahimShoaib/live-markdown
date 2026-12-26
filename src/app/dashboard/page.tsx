@@ -33,32 +33,35 @@ export default function DashboardPage() {
 
   useEffect(() => {
     async function fetchDocuments() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      // Read from this browser, so it doesn't cost a request. The database
+      // checks who is asking.
+      const { data: sessionData } = await supabase.auth.getSession();
+      const user = sessionData.session?.user;
 
       if (!user) {
         router.push("/login");
         return;
       }
 
-      const { data: shared, error: sharedError } = await supabase
-        .from("document_collaborators")
-        .select("document_id")
-        .eq("user_id", user.id);
-      const sharedIds = (shared ?? []).map((row) => row.document_id).join(",");
-
-      // Anyone can read a public document, so ask only for the ones that are mine
-      // or were shared with me.
       const { data, error } = await supabase
         .from("documents")
-        .select("id, title, updated_at")
-        .or(`owner_id.eq.${user.id},id.in.(${sharedIds})`)
+        .select(
+          "id, title, updated_at, owner_id, document_collaborators(user_id)",
+        )
         .order("updated_at", { ascending: false });
 
-      if (data) setDocuments(data);
-      if (error || sharedError) {
+      if (error) {
         setErrorMessage("Could not load all your documents. Please try again.");
+      } else {
+        // The database only returns documents that are mine or shared with me.
+        // Check again, so a mistake there can't fill the list with public ones.
+        setDocuments(
+          data.filter(
+            (doc) =>
+              doc.owner_id === user.id ||
+              doc.document_collaborators.some((c) => c.user_id === user.id),
+          ),
+        );
       }
       setIsLoading(false);
     }

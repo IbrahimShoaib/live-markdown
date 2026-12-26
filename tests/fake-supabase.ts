@@ -54,6 +54,8 @@ function initialState() {
     nextUpdateId: 1,
     /** Every write that reached the database, in order. */
     writes: [] as { table: string; op: string; values?: Row }[],
+    /** Every request this browser waited for, in order. */
+    requests: [] as string[],
     /** Every broadcast this browser sent. */
     sent: [] as Broadcast[],
     channels: [] as FakeChannel[],
@@ -161,6 +163,7 @@ class Query implements PromiseLike<Reply> {
   constructor(
     private table: string,
     private user: User | null,
+    private onRequest: (name: string) => void,
   ) {}
 
   select(columns = "*") {
@@ -238,6 +241,7 @@ class Query implements PromiseLike<Reply> {
 
   private async run() {
     const { table, op, values } = this;
+    this.onRequest(`${op} ${table}`);
     await wait(op === "select" ? backend.readDelay : backend.writeDelay);
 
     if (op === "insert") {
@@ -348,21 +352,29 @@ function createClient(getUser: () => User | null, mine: boolean) {
   const myChannels = () =>
     backend.allChannels.filter((channel) => owners.get(channel) === fake);
 
+  const onRequest = (name: string) => {
+    if (mine) backend.requests.push(name);
+  };
+
   const fake = {
     auth: {
       getSession: async () => {
         const user = getUser();
         return { data: { session: user ? { user } : null } };
       },
-      getUser: async () => ({ data: { user: getUser() } }),
+      getUser: async () => {
+        onRequest("get user");
+        return { data: { user: getUser() } };
+      },
       signUp: async () => ({ data: backend.signUp, error: null }),
       signInWithPassword: async () => ({ data: {}, error: null }),
       signOut: async () => ({ error: null }),
     },
-    from: (table: string) => new Query(table, getUser()),
+    from: (table: string) => new Query(table, getUser(), onRequest),
     getChannels: myChannels,
     realtime: { setAuth: vi.fn(async () => {}) },
     rpc: async (name: string, args: Record<string, unknown>) => {
+      onRequest(name);
       if (name !== "find_user_by_email") {
         return callFunction(getUser(), name, args);
       }

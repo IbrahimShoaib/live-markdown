@@ -55,7 +55,7 @@ test("a failed lookup is not reported as a missing user", async () => {
 });
 
 describe("removing someone", () => {
-  async function removeBob() {
+  async function removeBob(problem: Partial<typeof backend> = {}) {
     backend.tables.document_collaborators.push({
       id: "c1",
       document_id: "d1",
@@ -63,6 +63,7 @@ describe("removing someone", () => {
       role: "editor",
     });
     await openShareModal();
+    Object.assign(backend, problem);
     const row = screen.getByText("bob@x.com").parentElement!.parentElement!;
     await act(async () => {
       fireEvent.click(row.querySelector("button")!);
@@ -77,15 +78,13 @@ describe("removing someone", () => {
   });
 
   test("keeps them on the list if it fails", async () => {
-    backend.writeError = { message: "network" };
-    await removeBob();
+    await removeBob({ writeError: { message: "network" } });
     expect(screen.queryByText("bob@x.com")).not.toBeNull();
     expect(screen.queryByText(/still have access/)).not.toBeNull();
   });
 
   test("keeps them on the list if the database blocks it", async () => {
-    backend.blockWrites = true;
-    await removeBob();
+    await removeBob({ blockWrites: true });
     expect(screen.queryByText("bob@x.com")).not.toBeNull();
     expect(screen.queryByText(/still have access/)).not.toBeNull();
   });

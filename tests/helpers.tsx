@@ -1,9 +1,12 @@
 import { Suspense } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { act, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import DashboardPage from "@/app/dashboard/page";
+import { LiveDocument, type StoredUpdate } from "@/app/editor/[id]/liveDocument";
 import EditorPage from "@/app/editor/[id]/page";
-import { backend } from "./fake-supabase";
+import { backend, bob, createOtherClient } from "./fake-supabase";
 
 /** Moves the fake clock forward and lets pending work finish. */
 export const tick = (ms = 10) =>
@@ -31,20 +34,63 @@ export async function openEditor(waitMs = 50) {
   return view;
 }
 
-export const textarea = () =>
-  document.querySelector("textarea") as HTMLTextAreaElement;
+export const editor = () =>
+  EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+
+export const editorText = () => editor().state.doc.toString();
+
+/** Whether the browser lets people type in the editor. */
+export const canType = () =>
+  editor().contentDOM.getAttribute("contenteditable") === "true";
 
 export const titleInput = () =>
   screen.getByPlaceholderText("Document Title") as HTMLInputElement;
 
-export const type = (value: string) =>
-  fireEvent.change(textarea(), { target: { value } });
+/** Replaces the text, as if by selecting everything and typing. */
+export function type(insert: string) {
+  if (!canType()) throw new Error("The editor is read-only");
+  const { state } = editor();
+  act(() =>
+    editor().dispatch({
+      changes: { from: 0, to: state.doc.length, insert },
+      userEvent: "input.type",
+    }),
+  );
+}
 
-/** Another person's edit arriving over the live channel. */
-export const peerEdit = (content: string, ts = Date.now() + 1) =>
-  act(async () => {
-    backend.channels[0].receive({ clientId: "peer", content, ts });
+/** Opens the same document in someone else's browser. */
+export async function openPeer() {
+  const { document_collaborators, document_updates, documents } =
+    backend.tables;
+  document_collaborators.push({
+    id: "c-bob",
+    document_id: "d1",
+    user_id: bob.id,
+    role: "editor",
   });
+  const browser = createOtherClient(bob) as unknown as SupabaseClient;
+  const peer = new LiveDocument(browser, "d1", {
+    canEdit: true,
+    person: bob,
+    onSaveStatus: () => {},
+    onPeople: () => {},
+  });
+  await act(async () => {
+    await peer.open(
+      document_updates as StoredUpdate[],
+      documents[0].content as string,
+    );
+  });
+  await tick(200);
+  return {
+    text: () => peer.text.toString(),
+    /** Types somewhere, and waits for it to arrive. */
+    type: async (position: number, text: string) => {
+      peer.text.insert(position, text);
+      await tick(200);
+    },
+  };
+}
 
 export const contentSaves = () =>
   backend.writes.flatMap((write) =>

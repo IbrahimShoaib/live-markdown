@@ -2,10 +2,12 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { backend, client, router } from "./fake-supabase";
 import {
+  canType,
   contentSaves,
+  editor,
+  editorText,
   openEditor,
-  peerEdit,
-  textarea,
+  openPeer,
   tick,
   titleInput,
   type,
@@ -26,8 +28,9 @@ test("an edit is saved after a pause", async () => {
 
 test("another person's edit appears", async () => {
   await openEditor();
-  await peerEdit("from peer");
-  expect(textarea().value).toBe("from peer");
+  const peer = await openPeer();
+  await peer.type(5, " from peer");
+  expect(editorText()).toBe("hello from peer");
 });
 
 describe("work is not lost", () => {
@@ -76,10 +79,13 @@ describe("work is not lost", () => {
 
   test("a waiting save does not overwrite a newer edit from someone else", async () => {
     await openEditor();
+    const peer = await openPeer();
     type("mine");
-    await peerEdit("mine and theirs");
+    await tick(200);
+    await peer.type(4, " and theirs");
     await tick(3100);
-    expect(contentSaves()).toEqual(["mine and theirs"]);
+    expect(contentSaves().at(-1)).toBe("mine and theirs");
+    expect(editorText()).toBe("mine and theirs");
   });
 
   test("a slow save does not overwrite a later one", async () => {
@@ -113,53 +119,6 @@ describe("work is not lost", () => {
     expect(screen.queryByText("Saved ✓")).toBeNull();
     expect(screen.queryByText(/^Error/)).not.toBeNull();
   });
-
-  // Browsers ignore edits stamped older than the last one they saw, so an edit
-  // must always be stamped newer than the text it was typed on top of.
-  test("my edits are stamped newer than what I have seen, even if my clock is slow", async () => {
-    await openEditor();
-    const theirs = Date.now() + 10_000;
-    await peerEdit("theirs", theirs);
-    type("theirs and mine");
-    expect(backend.sent.at(-1)?.payload.ts).toBeGreaterThan(theirs);
-  });
-
-  test("my edits are stamped newer than the saved document I opened", async () => {
-    const saved = Date.now() + 10_000;
-    backend.tables.documents[0].updated_at = new Date(saved).toISOString();
-    await openEditor();
-    type("x");
-    expect(backend.sent.at(-1)?.payload.ts).toBeGreaterThan(saved);
-  });
-
-  test("other people's edits show even if the saved document has a later time", async () => {
-    const saved = Date.now() + 10_000;
-    backend.tables.documents[0].updated_at = new Date(saved).toISOString();
-    await openEditor();
-    await peerEdit("theirs", Date.now());
-    expect(textarea().value).toBe("theirs");
-  });
-
-  test("two edits with the same stamp settle on the same text everywhere", async () => {
-    await openEditor();
-    type("mine");
-    const { ts, clientId } = backend.sent.at(-1)!.payload as {
-      ts: number;
-      clientId: string;
-    };
-    await act(async () => {
-      backend.channels[0].receive({ clientId: "", content: "loses", ts });
-    });
-    expect(textarea().value).toBe("mine");
-    await act(async () => {
-      backend.channels[0].receive({
-        clientId: `${clientId}z`,
-        content: "wins",
-        ts,
-      });
-    });
-    expect(textarea().value).toBe("wins");
-  });
 });
 
 describe("signed-out visitors", () => {
@@ -171,10 +130,11 @@ describe("signed-out visitors", () => {
       backend.tables.documents[0].public_access_level = level;
       await openEditor();
       expect(router.push).not.toHaveBeenCalled();
-      expect(textarea().value).toBe("hello");
-      expect(textarea().disabled).toBe(true);
-      await peerEdit("live update");
-      expect(textarea().value).toBe("live update");
+      expect(editorText()).toBe("hello");
+      expect(canType()).toBe(false);
+      const peer = await openPeer();
+      await peer.type(5, ", live update");
+      expect(editorText()).toBe("hello, live update");
       expect(backend.channels[0].track).not.toHaveBeenCalled();
     },
   );
@@ -195,16 +155,40 @@ test("a signed-in user goes to the dashboard for a document they can't read", as
 
 describe("cursor", () => {
   test.each([
-    ["after it stays put", "hello world", 2],
-    ["before it moves along", "oh, hello", 6],
-  ])("someone else typing %s", async (_name, content, expected) => {
+    ["after it stays put", 5, " world", 2],
+    ["before it moves along", 0, "oh, ", 6],
+  ])("someone else typing %s", async (_name, position, text, expected) => {
     await openEditor();
-    textarea().focus();
-    textarea().setSelectionRange(2, 2);
-    await peerEdit(content);
-    expect(textarea().selectionStart).toBe(expected);
-    expect(textarea().selectionEnd).toBe(expected);
+    const peer = await openPeer();
+    editor().dispatch({ selection: { anchor: 2 } });
+    await peer.type(position, text);
+    expect(editor().state.selection.main.head).toBe(expected);
   });
+});
+
+test("undo takes back my edit, not someone else's", async () => {
+  await openEditor();
+  const peer = await openPeer();
+  type("mine");
+  await tick(1000);
+  await peer.type(0, "theirs ");
+  expect(editorText()).toBe("theirs mine");
+  fireEvent.keyDown(editor().contentDOM, { key: "z", ctrlKey: true });
+  expect(editorText()).toContain("theirs");
+  expect(editorText()).toContain("hello");
+  expect(editorText()).not.toContain("mine");
+});
+
+test("a person invited as editor can type, and a viewer can't", async () => {
+  backend.tables.documents[0].owner_id = "stranger";
+  const share = { id: "c1", document_id: "d1", user_id: "me", role: "viewer" };
+  backend.tables.document_collaborators = [share];
+  const view = await openEditor();
+  expect(canType()).toBe(false);
+  view.unmount();
+  share.role = "editor";
+  await openEditor();
+  expect(canType()).toBe(true);
 });
 
 describe("leaving before the document has loaded", () => {
@@ -223,8 +207,9 @@ describe("leaving before the document has loaded", () => {
     backend.readDelay = 0;
     await openEditor();
     await tick(3000);
-    await peerEdit("still live");
-    expect(textarea().value).toBe("still live");
+    const peer = await openPeer();
+    await peer.type(5, ", still live");
+    expect(editorText()).toBe("hello, still live");
   });
 });
 

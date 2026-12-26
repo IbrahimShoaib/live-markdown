@@ -7,7 +7,7 @@
 - **Secure Authentication**: Email/Password authentication with Supabase Auth.
 - **Document Management**: Create, rename, delete, and list unlimited documents on a personalized dashboard.
 - **Split-Pane Editor**: Live Markdown rendering to HTML highlighting directly inside your workspace powered by `react-markdown` and `remark-gfm`.
-- **Real-Time Collaboration**: Low latency synchronization over WebSocket channels parsing changes in real-time.
+- **Real-Time Collaboration**: Several people can type at once without losing text, and see each other's cursors.
 - **Live Presence Mapping**: View colorful avatars representing currently active collaborators actively editing the document workspace.
 - **Advanced Sharing Controls**: Add direct authorized Editor/Viewer collaborators or generate public access URLs globally.
 
@@ -16,7 +16,8 @@
 - **Frontend Core**: Next.js 16 (App Router), React, TypeScript.
 - **Styling**: Tailwind CSS v4, Lucide React (Icons).
 - **Backend & Database**: Supabase Integration (Auth, Postgres, Realtime WebSockets).
-- **Markdown Tools**: `react-simple-code-editor`, `prismjs`, `react-markdown`, `remark-gfm`, `rehype-highlight`.
+- **Editor & Sync**: CodeMirror 6 and Yjs, over private Supabase Realtime channels.
+- **Markdown Preview**: `react-markdown`, `remark-gfm`, `rehype-highlight`.
 
 ## Setup Instructions
 

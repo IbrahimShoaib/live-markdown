@@ -42,6 +42,11 @@
    ```
    Navigate safely to `http://localhost:3000`. You will be directly redirected to the authentication dashboard.
 
+## Checks
+
+- `npm test` runs the app tests, and checks the access rules by running `supabase/migrations` on an in-memory Postgres.
+- `npm run measure` builds the app and times it in Chrome: loading, typing, live edits, and two people typing at once. It uses a fake backend, so it never touches real data. It needs Google Chrome and takes about a minute. Add `-- typing` (or `load`, `live`, `together`) to run one part.
+
 ## Future features
 
 - Folder organization
